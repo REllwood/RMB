@@ -18,6 +18,7 @@ use rmb_data::repos::meta;
 use tauri::State;
 
 use crate::error::AppError;
+use crate::logging;
 
 /// App-meta keys the interface may read. Everything else in `app_meta` (the schema marker,
 /// upgrade notices) belongs to the backend.
@@ -42,6 +43,18 @@ pub async fn set_meta(db: State<'_, Db>, key: String, value: String) -> Result<(
     }
     meta::set(&db, &key, &value).await?;
     Ok(())
+}
+
+/// Where the problem log is, to show in Settings and on the error screen.
+#[tauri::command]
+pub fn log_file() -> Option<String> {
+    logging::path().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Record a crash in the interface, which would otherwise leave no trace.
+#[tauri::command]
+pub fn log_ui_error(message: String) {
+    logging::error(&format!("interface: {message}"));
 }
 
 /// Clear the dashboard's startup warning once the user has read it.

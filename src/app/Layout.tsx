@@ -3,6 +3,7 @@ import { Moon, Store, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { cn } from "@/lib/utils";
 import { setTheme, type Theme } from "@/lib/theme";
 import { NavContext, NavTargetContext, UnsavedChangesContext, ViewFocusContext } from "@/app/nav";
@@ -154,7 +155,7 @@ export function Layout({ initialTheme }: { initialTheme: Theme }) {
             <UnsavedChangesContext.Provider value={reportUnsaved}>
               <NavTargetContext.Provider value={visit.recordId}>
                 <div key={visit.key} className="mx-auto max-w-7xl">
-                  {renderSection(active)}
+                  <ErrorBoundary>{renderSection(active)}</ErrorBoundary>
                 </div>
               </NavTargetContext.Provider>
             </UnsavedChangesContext.Provider>

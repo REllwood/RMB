@@ -42,4 +42,15 @@ if (missingBackend.length > 0 || missingFrontend.length > 0) {
   );
 }
 
+// The packaged app applies this policy; the development server doesn't. Without these sources every
+// command silently falls back to a slower transport, which nothing else would notice.
+const csp = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app.security.csp;
+const connect =
+  csp.split(";").find((directive) => directive.trim().startsWith("connect-src")) ?? "";
+for (const source of ["ipc:", "http://ipc.localhost"]) {
+  if (!connect.split(/\s+/).includes(source)) {
+    throw new Error(`The content policy must allow ${source} in connect-src for commands to work`);
+  }
+}
+
 console.log(`${frontend.size} IPC commands are registered and exposed by the typed client.`);

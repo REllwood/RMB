@@ -234,8 +234,8 @@ function QuoteDetailView({
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
       if (path) {
-        await ipc.exportQuotePdf(quote.id, path);
-        toast("success", "Quote PDF exported");
+        const note = await ipc.exportQuotePdf(quote.id, path);
+        toast(note ? "error" : "success", note ?? "Quote PDF exported");
       }
     } catch (error) {
       toast("error", error instanceof Error ? error.message : String(error));

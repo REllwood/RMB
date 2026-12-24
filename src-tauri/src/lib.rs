@@ -9,13 +9,15 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 mod commands;
 mod error;
+mod fonts;
+mod logging;
 mod pdf;
 mod startup;
 
 /// Show why the app can't start, then quit when the user dismisses it. The window is hidden so the
 /// half-initialised UI is never used without a database.
 fn report_fatal_startup(app: &tauri::App, message: String) {
-    eprintln!("startup failed: {message}");
+    logging::error(&format!("startup failed: {message}"));
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -42,6 +44,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                logging::init(&dir);
+            }
             let data_dir = match app.path().app_data_dir() {
                 Ok(dir) => dir,
                 Err(error) => {
@@ -76,6 +81,8 @@ pub fn run() {
             commands::backup::restore_database,
             commands::backup::backup_folder,
             commands::dismiss_startup_warning,
+            commands::log_file,
+            commands::log_ui_error,
             // settings + tax
             commands::settings::get_settings,
             commands::settings::update_settings,

@@ -14,6 +14,7 @@ use rmb_data::db::{self, Db};
 use tauri::{AppHandle, Manager, State};
 
 use crate::error::AppError;
+use crate::logging;
 
 /// Written before a restore restarts the app and shown (then removed) at the next launch.
 pub const RESTORE_OUTCOME_FILE: &str = "restore-outcome.txt";
@@ -85,7 +86,7 @@ fn remove_with_sidecars(path: &Path) {
 
 fn record_outcome(data_dir: &Path, message: &str) {
     if let Err(error) = fs::write(data_dir.join(RESTORE_OUTCOME_FILE), message) {
-        eprintln!("could not record the restore outcome: {error}");
+        logging::error(&format!("could not record the restore outcome: {error}"));
     }
 }
 
@@ -97,7 +98,10 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
             Ok(()) => return Ok(()),
             Err(error) if attempt < 10 => {
                 attempt += 1;
-                eprintln!("rename {} failed ({error}); retrying", from.display());
+                logging::error(&format!(
+                    "rename {} failed ({error}); retrying",
+                    from.display()
+                ));
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
             Err(error) => return Err(error),
@@ -179,7 +183,7 @@ pub async fn restore_database(
     match &outcome {
         Ok(()) => record_outcome(&data_dir, "Your backup was restored."),
         Err(message) => {
-            eprintln!("restore failed: {message}");
+            logging::error(&format!("restore failed: {message}"));
             record_outcome(&data_dir, message);
         }
     }

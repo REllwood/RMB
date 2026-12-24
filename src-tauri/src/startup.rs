@@ -8,6 +8,7 @@ use rmb_data::db::Db;
 use rmb_data::repos::{meta, recurring, settings};
 
 use crate::commands::backup::RESTORE_OUTCOME_FILE;
+use crate::logging;
 
 /// Number of most-recent automatic backups kept (older days keep one each; see `prune_auto_backups`).
 const LAUNCH_BACKUPS_KEPT: usize = 7;
@@ -49,7 +50,7 @@ pub async fn initialise(data_dir: &Path) -> Result<Db, String> {
     }
     match meta::take_upgrade_notices(&pool).await {
         Ok(notices) => warnings.extend(notices),
-        Err(error) => eprintln!("could not read upgrade notices: {error}"),
+        Err(error) => logging::error(&format!("could not read upgrade notices: {error}")),
     }
 
     embed_legacy_logo(&pool, &mut warnings).await;
@@ -61,7 +62,7 @@ pub async fn initialise(data_dir: &Path) -> Result<Db, String> {
     }
 
     if let Err(error) = meta::set(&pool, "startup.warning", &warnings.join("\n")).await {
-        eprintln!("could not store startup warning state: {error}");
+        logging::error(&format!("could not store startup warning state: {error}"));
     }
     Ok(pool)
 }
@@ -75,7 +76,7 @@ pub async fn finish_in_background(pool: &Db, data_dir: &Path) {
     if let Err(error) =
         rmb_data::backup::auto_backup(pool, &data_dir.join("backups"), LAUNCH_BACKUPS_KEPT).await
     {
-        eprintln!("auto-backup failed: {error}");
+        logging::error(&format!("auto-backup failed: {error}"));
         warnings.push(format!(
             "Automatic backup failed. Create a manual backup in Settings before entering new work. ({})",
             error.user_message()
@@ -87,7 +88,7 @@ pub async fn finish_in_background(pool: &Db, data_dir: &Path) {
     match recurring::run_due_now(pool).await {
         Ok(report) => warnings.extend(report.problems),
         Err(error) => {
-            eprintln!("recurring generation failed: {error}");
+            logging::error(&format!("recurring generation failed: {error}"));
             warnings.push(format!(
                 "Recurring invoices could not be generated. Review Recurring invoices and try Generate due now. ({})",
                 error.user_message()
@@ -109,7 +110,7 @@ pub async fn finish_in_background(pool: &Db, data_dir: &Path) {
         .collect::<Vec<_>>()
         .join("\n");
     if let Err(error) = meta::set(pool, "startup.warning", &combined).await {
-        eprintln!("could not store startup warning state: {error}");
+        logging::error(&format!("could not store startup warning state: {error}"));
     }
 }
 

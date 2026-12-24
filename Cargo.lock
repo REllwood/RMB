@@ -4234,12 +4234,14 @@ dependencies = [
 name = "rmb"
 version = "0.1.0"
 dependencies = [
+ "fontdb",
  "image",
  "rmb-data",
  "rmb-domain",
  "rust_decimal",
  "serde",
  "serde_json",
+ "skrifa",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
