@@ -21,10 +21,12 @@ concurrency:
 jobs:
   rust:
     # Windows and macOS are what people install; Linux is the quickest to run.
+    # The Mac is an Intel one: GitHub cancels a job when it has no Apple silicon machine free, which
+    # is often. Packaging (native-smoke.yml) builds for both.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
