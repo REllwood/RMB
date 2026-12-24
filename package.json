@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:app": "node test/app/smoke.mjs",
     "version:check": "node scripts/check-versions.mjs",
     "ipc:check": "node scripts/check-ipc-surface.mjs",
     "check": "npm run version:check && npm run ipc:check && tsc --noEmit && npm run lint && npm run format:check && vitest run && vite build"
