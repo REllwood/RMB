@@ -302,6 +302,7 @@ function InvoiceDetailView({
   const toast = useToast();
   const money = useMoneyFormat();
   const goTo = useNav();
+  const settingsQ = useIpcQuery(["settings"], () => ipc.getSettings());
   const q = useIpcQuery(["invoice", id], () => ipc.getInvoice(id));
   const isDraft = q.data?.invoice.status === "draft";
   const paymentsQ = useIpcQuery(
@@ -595,7 +596,7 @@ function InvoiceDetailView({
           }
         }}
         title="Issue this invoice?"
-        description="It gets the next number and is locked — corrections need a void + reissue. Tracked stock is decremented now."
+        description={`It gets the next number and is locked — corrections need a void + reissue. Tracked stock is decremented now.${settingsQ.data && !settingsQ.data.currency_locked ? ` This is your first invoice, so your currency (${settingsQ.data.currency}) can't be changed afterwards.` : ""}`}
         confirmLabel="Issue invoice"
         pending={issue.isPending}
       />

@@ -33,7 +33,7 @@ fn validate_range(from: Option<&str>, to: Option<&str>) -> Result<(), DataError>
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct TaxSummaryRow {
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub net_minor: i64,
     pub tax_minor: i64,
     pub gross_minor: i64,
@@ -87,24 +87,24 @@ pub async fn tax_summary(
     validate_range(from, to)?;
     Ok(sqlx::query_as::<_, TaxSummaryRow>(
         "WITH signed AS ( \
-           SELECT l.tax_rate_name, l.tax_rate_bp, i.issue_date AS period_date, \
+           SELECT l.tax_rate_name, l.tax_rate_ppm, i.issue_date AS period_date, \
                   l.net_minor AS net, l.tax_minor AS tax, l.gross_minor AS gross \
            FROM invoice_line l JOIN invoice i ON i.id = l.invoice_id \
            WHERE i.status IN ('issued', 'part_paid', 'paid', 'void') AND i.issue_date IS NOT NULL \
            UNION ALL \
-           SELECT l.tax_rate_name, l.tax_rate_bp, i.void_date, \
+           SELECT l.tax_rate_name, l.tax_rate_ppm, i.void_date, \
                   -l.net_minor, -l.tax_minor, -l.gross_minor \
            FROM invoice_line l JOIN invoice i ON i.id = l.invoice_id \
            WHERE i.status = 'void' AND i.void_date IS NOT NULL \
          ) \
-         SELECT tax_rate_name, tax_rate_bp, \
+         SELECT tax_rate_name, tax_rate_ppm, \
                 COALESCE(SUM(net), 0) AS net_minor, COALESCE(SUM(tax), 0) AS tax_minor, \
                 COALESCE(SUM(gross), 0) AS gross_minor \
          FROM signed \
          WHERE period_date >= COALESCE(?, '0000-00-00') AND period_date <= COALESCE(?, '9999-12-31') \
-         GROUP BY tax_rate_name, tax_rate_bp \
+         GROUP BY tax_rate_name, tax_rate_ppm \
          HAVING SUM(net) <> 0 OR SUM(tax) <> 0 \
-         ORDER BY tax_rate_bp DESC, tax_rate_name",
+         ORDER BY tax_rate_ppm DESC, tax_rate_name",
     )
     .bind(from)
     .bind(to)
@@ -268,7 +268,7 @@ mod tests {
     use super::*;
     use crate::repos::{customers, invoices, payments, settings};
 
-    async fn seed_invoice(db: &Db, customer: i64, price: i64, bp: i64, issue: bool) -> i64 {
+    async fn seed_invoice(db: &Db, customer: i64, price: i64, ppm: i64, issue: bool) -> i64 {
         let inv = invoices::create_draft(
             db,
             customer,
@@ -277,12 +277,12 @@ mod tests {
                 description: "Work".into(),
                 quantity: "1".into(),
                 unit_price_minor: price,
-                tax_rate_name: if bp > 0 {
+                tax_rate_name: if ppm > 0 {
                     "GST 10%".into()
                 } else {
                     "No Tax".into()
                 },
-                tax_rate_bp: bp,
+                tax_rate_ppm: ppm,
                 tax_inclusive: false,
             }],
             None,
@@ -315,18 +315,18 @@ mod tests {
 
         // Two issued (one GST, one untaxed), one draft (excluded), one issued and voided today
         // (its sale and its reversal cancel out within the same period).
-        seed_invoice(&pool, c, 10000, 1000, true).await; // $100 + $10 GST
+        seed_invoice(&pool, c, 10000, 100_000, true).await; // $100 + $10 GST
         seed_invoice(&pool, c, 5000, 0, true).await; // $50 no tax
-        seed_invoice(&pool, c, 99900, 1000, false).await; // draft — excluded
-        let voided = seed_invoice(&pool, c, 77700, 1000, true).await;
+        seed_invoice(&pool, c, 99900, 100_000, false).await; // draft — excluded
+        let voided = seed_invoice(&pool, c, 77700, 100_000, true).await;
         invoices::void(&pool, voided).await?;
 
         let tax = tax_summary(&pool, None, None).await?;
         assert_eq!(tax.len(), 2);
-        let gst = tax.iter().find(|r| r.tax_rate_bp == 1000).unwrap();
+        let gst = tax.iter().find(|r| r.tax_rate_ppm == 100_000).unwrap();
         assert_eq!(gst.net_minor, 10000);
         assert_eq!(gst.tax_minor, 1000);
-        let untaxed = tax.iter().find(|r| r.tax_rate_bp == 0).unwrap();
+        let untaxed = tax.iter().find(|r| r.tax_rate_ppm == 0).unwrap();
         assert_eq!(untaxed.net_minor, 5000);
         assert_eq!(untaxed.tax_minor, 0);
 
@@ -390,7 +390,7 @@ mod tests {
             },
         )
         .await?;
-        let inv = seed_invoice(&pool, c, 10000, 1000, true).await;
+        let inv = seed_invoice(&pool, c, 10000, 100_000, true).await;
         // Issued in March (a period already reported), voided now.
         sqlx::query("UPDATE invoice SET issue_date = '2026-03-15' WHERE id = ?")
             .bind(inv)

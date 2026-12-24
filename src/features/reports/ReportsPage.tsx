@@ -200,9 +200,9 @@ export function ReportsPage() {
               </TableHeader>
               <TableBody>
                 {taxQ.data.map((r) => (
-                  <TableRow key={`${r.tax_rate_name}-${r.tax_rate_bp}`}>
+                  <TableRow key={`${r.tax_rate_name}-${r.tax_rate_ppm}`}>
                     <TableCell className="font-medium">
-                      {taxLabel({ name: r.tax_rate_name, bp: r.tax_rate_bp, inclusive: false })}
+                      {taxLabel({ name: r.tax_rate_name, ppm: r.tax_rate_ppm, inclusive: false })}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{money(r.net_minor)}</TableCell>
                     <TableCell className="text-right tabular-nums">{money(r.tax_minor)}</TableCell>

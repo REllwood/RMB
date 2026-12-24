@@ -24,7 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ErrorState, Loading } from "@/components/ui/states";
-import { parsePercentToBp, parseWholeNumber } from "@/lib/money";
+import { parsePercentToPpm, parseWholeNumber, ppmToPercent } from "@/lib/money";
 import { formatNumberPreview } from "@/lib/format";
 
 const CURRENCIES = ["USD", "GBP", "EUR", "AUD", "NZD", "CAD"];
@@ -78,7 +78,6 @@ export function SettingsPage() {
   const presetMut = useIpcMutation(
     (c: string) => ipc.applyTaxPreset(c),
     [["tax-rates"], ["settings"]],
-    { successMessage: "Preset rates added" },
   );
   const defaultTaxMut = useIpcMutation(
     (id: number | null) => {
@@ -90,12 +89,12 @@ export function SettingsPage() {
     { successMessage: "Default tax rate saved" },
   );
   const addTaxMut = useIpcMutation(
-    (r: { name: string; bp: number; inc: boolean }) => ipc.createTaxRate(r.name, r.bp, r.inc),
+    (r: { name: string; ppm: number; inc: boolean }) => ipc.createTaxRate(r.name, r.ppm, r.inc),
     [["tax-rates"]],
   );
   const editTaxMut = useIpcMutation(
-    (r: { id: number; name: string; bp: number; inc: boolean }) =>
-      ipc.updateTaxRate(r.id, r.name, r.bp, r.inc),
+    (r: { id: number; name: string; ppm: number; inc: boolean }) =>
+      ipc.updateTaxRate(r.id, r.name, r.ppm, r.inc),
     [["tax-rates"]],
     { successMessage: "Tax rate updated" },
   );
@@ -219,20 +218,20 @@ export function SettingsPage() {
     }
   }
 
-  const newRateBp = parsePercentToBp(taxPct);
+  const newRatePpm = parsePercentToPpm(taxPct);
   const newRateError =
-    taxPct.trim() && newRateBp === null
-      ? "Enter a percentage from 0 to 1,000 with at most two decimal places"
+    taxPct.trim() && newRatePpm === null
+      ? "Enter a percentage from 0 to 1,000 with at most four decimal places"
       : undefined;
   // New rates follow the saved "prices include tax" setting unless changed here.
   const newRateInclusive = taxInclusive ?? settingsQ.data?.prices_tax_inclusive ?? false;
 
   async function onAddTax() {
-    if (!taxName.trim() || newRateBp === null) return;
+    if (!taxName.trim() || newRatePpm === null) return;
     try {
       await addTaxMut.mutateAsync({
         name: taxName.trim(),
-        bp: newRateBp,
+        ppm: newRatePpm,
         inc: newRateInclusive,
       });
       setTaxName("");
@@ -245,7 +244,15 @@ export function SettingsPage() {
 
   async function onApplyPreset(country: string) {
     try {
-      await presetMut.mutateAsync(country);
+      const outcome = await presetMut.mutateAsync(country);
+      // The form keeps its own copy; saving it later must not undo what the preset set.
+      setForm((f) => f && { ...f, currency: outcome.currency, tax_label: outcome.tax_label });
+      toast(
+        "success",
+        outcome.currency_changed
+          ? `Preset rates added, and your currency is now ${outcome.currency}`
+          : "Preset rates added",
+      );
       setPresetCountry("");
     } catch {
       // useIpcMutation has already shown the backend error.
@@ -266,26 +273,26 @@ export function SettingsPage() {
     setTaxDraft({
       id: rate.id,
       name: rate.name,
-      percent: (rate.rate_bp / 100).toString(),
+      percent: ppmToPercent(rate.rate_ppm),
       inclusive: rate.inclusive,
     });
   }
 
-  const draftRateBp = taxDraft ? parsePercentToBp(taxDraft.percent) : null;
+  const draftRatePpm = taxDraft ? parsePercentToPpm(taxDraft.percent) : null;
   const draftRateError =
-    taxDraft && draftRateBp === null
-      ? "Enter a percentage from 0 to 1,000 with at most two decimal places"
+    taxDraft && draftRatePpm === null
+      ? "Enter a percentage from 0 to 1,000 with at most four decimal places"
       : taxDraft && !taxDraft.name.trim()
         ? "Enter a name"
         : undefined;
 
   async function onSaveTax() {
-    if (!taxDraft || draftRateError || draftRateBp === null) return;
+    if (!taxDraft || draftRateError || draftRatePpm === null) return;
     try {
       await editTaxMut.mutateAsync({
         id: taxDraft.id,
         name: taxDraft.name.trim(),
-        bp: draftRateBp,
+        ppm: draftRatePpm,
         inc: taxDraft.inclusive,
       });
       setTaxDraft(null);
@@ -429,7 +436,10 @@ export function SettingsPage() {
                 />
               )}
             </Field>
-            <Field label="Tax label" hint="e.g. VAT, GST, Sales Tax">
+            <Field
+              label="Tax number label"
+              hint="Shown before your tax number, e.g. ABN or VAT No."
+            >
               {(p) => (
                 <Input
                   {...p}
@@ -692,7 +702,7 @@ export function SettingsPage() {
                   ) : (
                     <TableRow key={r.id}>
                       <TableCell>{r.name}</TableCell>
-                      <TableCell>{(r.rate_bp / 100).toFixed(2)}%</TableCell>
+                      <TableCell>{ppmToPercent(r.rate_ppm)}%</TableCell>
                       <TableCell>
                         <Badge variant={r.inclusive ? "secondary" : "outline"}>
                           {r.inclusive ? "Inclusive" : "Exclusive"}
@@ -769,7 +779,7 @@ export function SettingsPage() {
             <Button
               type="submit"
               variant="outline"
-              disabled={!taxName.trim() || newRateBp === null}
+              disabled={!taxName.trim() || newRatePpm === null}
               loading={addTaxMut.isPending}
               loadingLabel="Adding…"
             >
@@ -795,8 +805,7 @@ export function SettingsPage() {
                       <span className="text-sm">
                         {r.name}{" "}
                         <span className="text-muted-foreground">
-                          · {(r.rate_bp / 100).toFixed(2)}% ·{" "}
-                          {r.inclusive ? "inclusive" : "exclusive"}
+                          · {ppmToPercent(r.rate_ppm)}% · {r.inclusive ? "inclusive" : "exclusive"}
                         </span>
                       </span>
                       <Button

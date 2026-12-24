@@ -62,7 +62,7 @@ mod tests {
             "widget",
             Decimal::from(3),
             Money::from_minor(1000),
-            TaxRate::new("VAT 20%", 2000, false),
+            TaxRate::new("VAT 20%", 200_000, false),
         );
         assert_eq!(l.line_amount(), Money::from_minor(3000));
     }
@@ -85,7 +85,7 @@ mod tests {
             "labour",
             Decimal::from(1),
             Money::from_minor(10000),
-            TaxRate::new("VAT 20%", 2000, false),
+            TaxRate::new("VAT 20%", 200_000, false),
         )];
         let t = total_lines(&lines);
         assert_eq!(t.subtotal, Money::from_minor(10000));

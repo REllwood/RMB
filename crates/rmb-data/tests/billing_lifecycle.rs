@@ -31,7 +31,7 @@ fn line(item_id: Option<i64>, qty: &str, price: i64) -> LineInput {
         quantity: qty.into(),
         unit_price_minor: price,
         tax_rate_name: "No Tax".into(),
-        tax_rate_bp: 0,
+        tax_rate_ppm: 0,
         tax_inclusive: false,
     }
 }
@@ -56,7 +56,7 @@ async fn job_with_time(db: &Db, customer_id: i64) -> i64 {
             rate_minor: 5000,
             description: "Labour".into(),
             tax_rate_name: "No Tax".into(),
-            tax_rate_bp: 0,
+            tax_rate_ppm: 0,
             tax_inclusive: false,
         },
     )
@@ -271,7 +271,7 @@ async fn extreme_or_long_time_entries_fail_cleanly(pool: Db) -> Result<(), DataE
         rate_minor,
         description,
         tax_rate_name: "No Tax".into(),
-        tax_rate_bp: 0,
+        tax_rate_ppm: 0,
         tax_inclusive: false,
     };
     assert!(
@@ -314,7 +314,7 @@ async fn the_job_total_matches_the_invoice_it_produces(pool: Db) -> Result<(), D
             rate_minor: 6000,
             description: String::new(),
             tax_rate_name: "GST 10%".into(),
-            tax_rate_bp: 1000,
+            tax_rate_ppm: 100_000,
             tax_inclusive: false,
         },
     )
@@ -328,7 +328,7 @@ async fn the_job_total_matches_the_invoice_it_produces(pool: Db) -> Result<(), D
             quantity: "3".into(),
             unit_price_minor: 1100,
             tax_rate_name: "GST 10%".into(),
-            tax_rate_bp: 1000,
+            tax_rate_ppm: 100_000,
             tax_inclusive: true,
         },
     )

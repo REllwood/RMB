@@ -8,10 +8,12 @@ First release candidate of the v1 core.
 
 ### Sales & work
 - Business settings with currency, logo (rendered on PDFs), document numbering, and a configurable
-  tax engine (AU / NZ / UK / CA / US presets plus custom rates, inclusive or exclusive).
+  tax engine (AU / NZ / UK / CA / US presets plus custom rates, inclusive or exclusive, exact to four
+  decimal places). The first country preset also sets the currency, which locks at the first invoice.
 - Customers with search and a per-customer history showing quotes, jobs, and invoices in one view.
 - Catalog of products and services with tracked stock (append-only movement ledger, low-stock alerts).
-  Items are picked directly onto documents, applying their default price and tax.
+  Items are picked directly onto documents, applying their default price and tax. An item without a
+  tax rate of its own uses the business's default rate, so tax is never dropped by picking it.
 - Quotes: draft → sent → accepted, editable drafts, branded PDF, and conversion to an invoice or a job.
 - Jobs and timekeeping: dated time entries (hours × rate) plus materials; invoicing a job bills
   un-invoiced work exactly once.

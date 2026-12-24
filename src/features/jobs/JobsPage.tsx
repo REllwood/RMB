@@ -41,7 +41,7 @@ import {
   taxKey,
   taxLabel,
   taxOptions,
-  toChoice,
+  itemTax,
   type TaxChoice,
 } from "@/features/shared/lines";
 
@@ -341,8 +341,7 @@ function JobDetailView({ id, onDeleted }: { id: number; onDeleted: () => void })
     setMItem(it.id);
     setMDesc(it.name);
     setMPrice(minorToInput(it.default_price_minor));
-    const tax = taxes.find((t) => t.id === it.default_tax_rate_id);
-    setMTax(taxKey(tax ? toChoice(tax) : NO_TAX));
+    setMTax(taxKey(itemTax(it, taxes, settingsQ.data?.default_tax_rate_id)));
   }
 
   async function onAddTime() {
@@ -355,7 +354,7 @@ function JobDetailView({ id, onDeleted }: { id: number; onDeleted: () => void })
         rate_minor: hourlyRate,
         description: tDesc,
         tax_rate_name: t.name,
-        tax_rate_bp: t.bp,
+        tax_rate_ppm: t.ppm,
         tax_inclusive: t.inclusive,
       });
       setTDesc("");
@@ -373,7 +372,7 @@ function JobDetailView({ id, onDeleted }: { id: number; onDeleted: () => void })
         quantity: materialQuantity,
         unit_price_minor: materialPrice,
         tax_rate_name: t.name,
-        tax_rate_bp: t.bp,
+        tax_rate_ppm: t.ppm,
         tax_inclusive: t.inclusive,
       });
       setMItem(null);

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
+use rmb_domain::tax::MAX_RATE_PPM;
+
 use crate::db::{begin_write, Db};
 use crate::error::DataError;
 
@@ -242,16 +244,16 @@ pub async fn backfill_legacy_invoice_logo_assets(db: &Db) -> Result<u64, DataErr
 pub struct TaxRateRow {
     pub id: i64,
     pub name: String,
-    pub rate_bp: i64,
+    pub rate_ppm: i64,
     pub inclusive: bool,
     pub archived: bool,
 }
 
 pub async fn list_tax_rates(db: &Db, include_archived: bool) -> Result<Vec<TaxRateRow>, DataError> {
     let sql = if include_archived {
-        "SELECT id, name, rate_bp, inclusive, archived FROM tax_rate ORDER BY archived, name"
+        "SELECT id, name, rate_ppm, inclusive, archived FROM tax_rate ORDER BY archived, name"
     } else {
-        "SELECT id, name, rate_bp, inclusive, archived FROM tax_rate WHERE archived = 0 ORDER BY name"
+        "SELECT id, name, rate_ppm, inclusive, archived FROM tax_rate WHERE archived = 0 ORDER BY name"
     };
     Ok(sqlx::query_as::<_, TaxRateRow>(sql).fetch_all(db).await?)
 }
@@ -259,13 +261,13 @@ pub async fn list_tax_rates(db: &Db, include_archived: bool) -> Result<Vec<TaxRa
 pub async fn create_tax_rate(
     db: &Db,
     name: &str,
-    rate_bp: i64,
+    rate_ppm: i64,
     inclusive: bool,
 ) -> Result<i64, DataError> {
-    let name = validate_tax_rate(db, None, name, rate_bp).await?;
-    let id = sqlx::query("INSERT INTO tax_rate (name, rate_bp, inclusive) VALUES (?, ?, ?)")
+    let name = validate_tax_rate(db, None, name, rate_ppm).await?;
+    let id = sqlx::query("INSERT INTO tax_rate (name, rate_ppm, inclusive) VALUES (?, ?, ?)")
         .bind(name)
-        .bind(rate_bp)
+        .bind(rate_ppm)
         .bind(inclusive)
         .execute(db)
         .await?
@@ -277,15 +279,15 @@ pub async fn update_tax_rate(
     db: &Db,
     id: i64,
     name: &str,
-    rate_bp: i64,
+    rate_ppm: i64,
     inclusive: bool,
 ) -> Result<(), DataError> {
-    let name = validate_tax_rate(db, Some(id), name, rate_bp).await?;
+    let name = validate_tax_rate(db, Some(id), name, rate_ppm).await?;
     let result = sqlx::query(
-        "UPDATE tax_rate SET name=?, rate_bp=?, inclusive=? WHERE id=? AND archived = 0",
+        "UPDATE tax_rate SET name=?, rate_ppm=?, inclusive=? WHERE id=? AND archived = 0",
     )
     .bind(name)
-    .bind(rate_bp)
+    .bind(rate_ppm)
     .bind(inclusive)
     .bind(id)
     .execute(db)
@@ -352,13 +354,13 @@ async fn validate_tax_rate(
     db: &Db,
     exclude_id: Option<i64>,
     name: &str,
-    rate_bp: i64,
+    rate_ppm: i64,
 ) -> Result<String, DataError> {
     let name = validate_text("tax-rate name", name, 100)?;
     if name.is_empty() {
         return Err(DataError::Other("tax-rate name is required".into()));
     }
-    if !(0..=100_000).contains(&rate_bp) {
+    if !(0..=MAX_RATE_PPM).contains(&rate_ppm) {
         return Err(DataError::Other(
             "tax rate must be between 0% and 1,000%".into(),
         ));
@@ -379,22 +381,22 @@ async fn validate_tax_rate(
     Ok(name)
 }
 
-/// `(name, rate_bp)` tax presets per country (editable after seeding).
+/// `(name, rate_ppm)` tax presets per country (editable after seeding).
 pub fn tax_preset(country: &str) -> Option<Vec<(&'static str, i64)>> {
     match country {
         "UK" => Some(vec![
-            ("VAT 20%", 2000),
-            ("VAT 5%", 500),
+            ("VAT 20%", 200_000),
+            ("VAT 5%", 50_000),
             ("VAT 0%", 0),
             ("No Tax", 0),
         ]),
-        "AU" => Some(vec![("GST 10%", 1000), ("GST Free", 0)]),
-        "NZ" => Some(vec![("GST 15%", 1500), ("Zero-rated", 0)]),
+        "AU" => Some(vec![("GST 10%", 100_000), ("GST Free", 0)]),
+        "NZ" => Some(vec![("GST 15%", 150_000), ("Zero-rated", 0)]),
         "CA" => Some(vec![
-            ("GST 5%", 500),
-            ("HST 13% (Ontario)", 1300),
-            ("HST 14% (Nova Scotia)", 1400),
-            ("HST 15%", 1500),
+            ("GST 5%", 50_000),
+            ("HST 13% (Ontario)", 130_000),
+            ("HST 14% (Nova Scotia)", 140_000),
+            ("HST 15%", 150_000),
             ("Zero-rated", 0),
             ("No Tax", 0),
         ]),
@@ -403,17 +405,44 @@ pub fn tax_preset(country: &str) -> Option<Vec<(&'static str, i64)>> {
     }
 }
 
-pub async fn apply_tax_preset(db: &Db, country: &str) -> Result<(), DataError> {
+/// What a country preset sets up besides tax rates: its currency, and what its tax number is called.
+fn country_defaults(country: &str) -> Option<(&'static str, &'static str)> {
+    match country {
+        "UK" => Some(("GBP", "VAT No.")),
+        "AU" => Some(("AUD", "ABN")),
+        "NZ" => Some(("NZD", "GST No.")),
+        "CA" => Some(("CAD", "GST/HST No.")),
+        "US" => Some(("USD", "Tax ID")),
+        _ => None,
+    }
+}
+
+/// The settings a preset may have changed, so an open settings form can show them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PresetOutcome {
+    pub currency: String,
+    pub tax_label: String,
+    pub currency_changed: bool,
+}
+
+/// Add a country's tax rates. The first preset on a new business also sets that country's currency
+/// and tax-number label: the currency locks for good when the first invoice is issued, so adding
+/// Australian GST must not leave the business in US dollars. Later presets only add rates.
+pub async fn apply_tax_preset(db: &Db, country: &str) -> Result<PresetOutcome, DataError> {
     let country = country.trim().to_ascii_uppercase();
     let preset =
         tax_preset(&country).ok_or_else(|| DataError::Other("unknown tax preset".into()))?;
     let mut tx = begin_write(db).await?;
-    let inclusive_default: bool =
-        sqlx::query_scalar("SELECT prices_tax_inclusive FROM settings WHERE id = 1")
-            .fetch_one(&mut *tx)
-            .await?;
+    let (inclusive_default, old_currency, locked, first_preset): (bool, String, bool, bool) =
+        sqlx::query_as(
+            "SELECT prices_tax_inclusive, currency, \
+             EXISTS(SELECT 1 FROM invoice WHERE status <> 'draft'), \
+             NOT EXISTS(SELECT 1 FROM tax_rate) FROM settings WHERE id = 1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
     let mut first_rate = None;
-    for (name, rate_bp) in preset {
+    for (name, rate_ppm) in preset {
         let existing: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM tax_rate WHERE archived = 0 AND lower(name) = lower(?)",
         )
@@ -422,13 +451,15 @@ pub async fn apply_tax_preset(db: &Db, country: &str) -> Result<(), DataError> {
         .await?;
         let id = match existing {
             Some(id) => id,
-            None => sqlx::query("INSERT INTO tax_rate (name, rate_bp, inclusive) VALUES (?, ?, ?)")
-                .bind(name)
-                .bind(rate_bp)
-                .bind(rate_bp > 0 && inclusive_default)
-                .execute(&mut *tx)
-                .await?
-                .last_insert_rowid(),
+            None => {
+                sqlx::query("INSERT INTO tax_rate (name, rate_ppm, inclusive) VALUES (?, ?, ?)")
+                    .bind(name)
+                    .bind(rate_ppm)
+                    .bind(rate_ppm > 0 && inclusive_default)
+                    .execute(&mut *tx)
+                    .await?
+                    .last_insert_rowid()
+            }
         };
         first_rate.get_or_insert(id);
     }
@@ -439,8 +470,29 @@ pub async fn apply_tax_preset(db: &Db, country: &str) -> Result<(), DataError> {
     .bind(first_rate)
     .execute(&mut *tx)
     .await?;
+    if let (true, false, Some((currency, tax_label))) =
+        (first_preset, locked, country_defaults(&country))
+    {
+        // A label the user has already chosen is kept.
+        sqlx::query(
+            "UPDATE settings SET currency = ?, \
+             tax_label = CASE WHEN tax_label = 'Tax' THEN ? ELSE tax_label END WHERE id = 1",
+        )
+        .bind(currency)
+        .bind(tax_label)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let (currency, tax_label): (String, String) =
+        sqlx::query_as("SELECT currency, tax_label FROM settings WHERE id = 1")
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(PresetOutcome {
+        currency_changed: currency != old_currency,
+        currency,
+        tax_label,
+    })
 }
 
 #[cfg(test)]
@@ -523,19 +575,19 @@ mod tests {
         assert_eq!(rates.len(), 4, "reapplying a preset must be idempotent");
         assert!(rates
             .iter()
-            .any(|r| r.name == "VAT 20%" && r.rate_bp == 2000));
+            .any(|r| r.name == "VAT 20%" && r.rate_ppm == 200_000));
 
-        let id = create_tax_rate(&pool, "Custom 7.5%", 750, false).await?;
-        update_tax_rate(&pool, id, "Custom 7.5%", 750, true).await?;
+        let id = create_tax_rate(&pool, "Custom 7.5%", 75_000, false).await?;
+        update_tax_rate(&pool, id, "Custom 7.5%", 75_000, true).await?;
         archive_tax_rate(&pool, id).await?;
 
         let active = list_tax_rates(&pool, false).await?;
         assert!(!active.iter().any(|r| r.id == id));
-        assert!(update_tax_rate(&pool, id, "Archived", 100, false)
+        assert!(update_tax_rate(&pool, id, "Archived", 10_000, false)
             .await
             .is_err());
-        assert!(create_tax_rate(&pool, "  ", 100, false).await.is_err());
-        assert!(create_tax_rate(&pool, "Too high", 100_001, false)
+        assert!(create_tax_rate(&pool, "  ", 10_000, false).await.is_err());
+        assert!(create_tax_rate(&pool, "Too high", MAX_RATE_PPM + 1, false)
             .await
             .is_err());
         assert!(apply_tax_preset(&pool, "not-a-country").await.is_err());
@@ -552,15 +604,51 @@ mod tests {
         apply_tax_preset(&pool, "CA").await?;
 
         let rates = list_tax_rates(&pool, false).await?;
-        for basis_points in [500, 1300, 1400, 1500] {
+        for ppm in [50_000, 130_000, 140_000, 150_000] {
             assert!(rates
                 .iter()
-                .any(|rate| rate.rate_bp == basis_points && rate.inclusive));
+                .any(|rate| rate.rate_ppm == ppm && rate.inclusive));
         }
         assert!(rates
             .iter()
-            .filter(|rate| rate.rate_bp == 0)
+            .filter(|rate| rate.rate_ppm == 0)
             .all(|rate| !rate.inclusive));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn the_first_preset_sets_the_currency_and_later_ones_do_not(
+        pool: Db,
+    ) -> Result<(), DataError> {
+        let first = apply_tax_preset(&pool, "AU").await?;
+        assert_eq!(first.currency, "AUD");
+        assert!(first.currency_changed);
+        assert_eq!(get(&pool).await?.tax_label, "ABN");
+
+        // Selling into the UK adds its rates without moving the business to pounds.
+        let second = apply_tax_preset(&pool, "UK").await?;
+        assert_eq!(second.currency, "AUD");
+        assert!(!second.currency_changed);
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn a_preset_never_changes_a_locked_currency_or_a_chosen_label(
+        pool: Db,
+    ) -> Result<(), DataError> {
+        let mut s = get(&pool).await?;
+        s.tax_label = "Business number".into();
+        update(&pool, &s).await?;
+        sqlx::query("INSERT INTO customer (id, name) VALUES (1, 'C')")
+            .execute(&pool)
+            .await?;
+        sqlx::query("INSERT INTO invoice (customer_id, status) VALUES (1, 'issued')")
+            .execute(&pool)
+            .await?;
+        let outcome = apply_tax_preset(&pool, "AU").await?;
+        assert_eq!(outcome.currency, "USD");
+        assert!(!outcome.currency_changed);
+        assert_eq!(outcome.tax_label, "Business number");
         Ok(())
     }
 
@@ -635,9 +723,9 @@ mod tests {
 
     #[sqlx::test]
     async fn archived_tax_rates_can_be_restored(pool: Db) -> Result<(), DataError> {
-        let id = create_tax_rate(&pool, "GST 10%", 1000, false).await?;
+        let id = create_tax_rate(&pool, "GST 10%", 100_000, false).await?;
         archive_tax_rate(&pool, id).await?;
-        let replacement = create_tax_rate(&pool, "GST 10%", 1000, true).await?;
+        let replacement = create_tax_rate(&pool, "GST 10%", 100_000, true).await?;
         assert!(
             restore_tax_rate(&pool, id).await.is_err(),
             "names stay unique"

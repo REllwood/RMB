@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
 
 use rmb_domain::status::JobStatus;
-use rmb_domain::tax::{line_tax, TaxRate};
+use rmb_domain::tax::{line_tax, TaxRate, MAX_RATE_PPM};
 use rmb_domain::Money;
 
 use crate::db::{begin_write, Db};
@@ -60,7 +60,7 @@ pub struct TimeEntry {
     pub rate_minor: i64,
     pub description: String,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
     pub invoiced: bool,
 }
@@ -72,7 +72,7 @@ pub struct TimeEntryInput {
     pub rate_minor: i64,
     pub description: String,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
 }
 
@@ -84,7 +84,7 @@ pub struct JobMaterial {
     pub quantity: String,
     pub unit_price_minor: i64,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
     pub invoiced: bool,
 }
@@ -96,7 +96,7 @@ pub struct JobMaterialInput {
     pub quantity: String,
     pub unit_price_minor: i64,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
 }
 
@@ -246,7 +246,7 @@ pub async fn create_from_quote(db: &Db, quote_id: i64) -> Result<i64, DataError>
     .last_insert_rowid();
 
     let lines = sqlx::query_as::<_, (Option<i64>, String, String, i64, String, i64, bool)>(
-        "SELECT item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive FROM quote_line WHERE quote_id = ? ORDER BY line_order",
     )
     .bind(quote_id)
@@ -259,13 +259,13 @@ pub async fn create_from_quote(db: &Db, quote_id: i64) -> Result<i64, DataError>
     let inputs: Vec<LineInput> = lines
         .iter()
         .map(
-            |(item_id, description, quantity, price, tax_name, tax_bp, inclusive)| LineInput {
+            |(item_id, description, quantity, price, tax_name, tax_ppm, inclusive)| LineInput {
                 item_id: *item_id,
                 description: description.clone(),
                 quantity: quantity.clone(),
                 unit_price_minor: *price,
                 tax_rate_name: tax_name.clone(),
-                tax_rate_bp: *tax_bp,
+                tax_rate_ppm: *tax_ppm,
                 tax_inclusive: *inclusive,
             },
         )
@@ -283,10 +283,10 @@ pub async fn create_from_quote(db: &Db, quote_id: i64) -> Result<i64, DataError>
             }
         }
     }
-    for (item_id, description, quantity, price, tax_name, tax_bp, inclusive) in lines {
+    for (item_id, description, quantity, price, tax_name, tax_ppm, inclusive) in lines {
         sqlx::query(
             "INSERT INTO job_material (job_id, item_id, description, quantity, unit_price_minor, \
-             tax_rate_name, tax_rate_bp, tax_inclusive) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             tax_rate_name, tax_rate_ppm, tax_inclusive) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(job_id)
         .bind(item_id)
@@ -294,7 +294,7 @@ pub async fn create_from_quote(db: &Db, quote_id: i64) -> Result<i64, DataError>
         .bind(quantity)
         .bind(price)
         .bind(tax_name)
-        .bind(tax_bp)
+        .bind(tax_ppm)
         .bind(inclusive)
         .execute(&mut *tx)
         .await?;
@@ -393,14 +393,14 @@ pub async fn add_time(db: &Db, job_id: i64, t: &TimeEntryInput) -> Result<i64, D
         quantity: "1".into(),
         unit_price_minor: labour_amount(t.minutes, t.rate_minor)?,
         tax_rate_name: t.tax_rate_name.clone(),
-        tax_rate_bp: t.tax_rate_bp,
+        tax_rate_ppm: t.tax_rate_ppm,
         tax_inclusive: t.tax_inclusive,
     };
     let validated_line = invoices::to_doc_line(&validation_line)?;
     let mut tx = begin_write(db).await?;
     claim_job_for_entry(&mut tx, job_id).await?;
     let id = sqlx::query(
-        "INSERT INTO time_entry (job_id, date, minutes, rate_minor, description, tax_rate_name, tax_rate_bp, tax_inclusive) \
+        "INSERT INTO time_entry (job_id, date, minutes, rate_minor, description, tax_rate_name, tax_rate_ppm, tax_inclusive) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(job_id)
@@ -409,7 +409,7 @@ pub async fn add_time(db: &Db, job_id: i64, t: &TimeEntryInput) -> Result<i64, D
     .bind(t.rate_minor)
     .bind(t.description.trim())
     .bind(&validated_line.tax_rate.name)
-    .bind(t.tax_rate_bp)
+    .bind(t.tax_rate_ppm)
     .bind(t.tax_inclusive)
     .execute(&mut *tx)
     .await?
@@ -425,7 +425,7 @@ pub async fn add_material(db: &Db, job_id: i64, m: &JobMaterialInput) -> Result<
         quantity: m.quantity.clone(),
         unit_price_minor: m.unit_price_minor,
         tax_rate_name: m.tax_rate_name.clone(),
-        tax_rate_bp: m.tax_rate_bp,
+        tax_rate_ppm: m.tax_rate_ppm,
         tax_inclusive: m.tax_inclusive,
     })?;
     let mut tx = begin_write(db).await?;
@@ -442,7 +442,7 @@ pub async fn add_material(db: &Db, job_id: i64, m: &JobMaterialInput) -> Result<
         }
     }
     let id = sqlx::query(
-        "INSERT INTO job_material (job_id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, tax_inclusive) \
+        "INSERT INTO job_material (job_id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, tax_inclusive) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(job_id)
@@ -451,7 +451,7 @@ pub async fn add_material(db: &Db, job_id: i64, m: &JobMaterialInput) -> Result<
     .bind(validated_line.quantity.normalize().to_string())
     .bind(m.unit_price_minor)
     .bind(&validated_line.tax_rate.name)
-    .bind(m.tax_rate_bp)
+    .bind(m.tax_rate_ppm)
     .bind(m.tax_inclusive)
     .execute(&mut *tx)
     .await?
@@ -499,14 +499,14 @@ pub async fn get_detail(db: &Db, id: i64) -> Result<Option<JobDetail>, DataError
     let Some(job) = job else { return Ok(None) };
 
     let time_entries = sqlx::query_as::<_, TimeEntry>(
-        "SELECT id, date, minutes, rate_minor, description, tax_rate_name, tax_rate_bp, tax_inclusive, invoiced \
+        "SELECT id, date, minutes, rate_minor, description, tax_rate_name, tax_rate_ppm, tax_inclusive, invoiced \
          FROM time_entry WHERE job_id = ? ORDER BY id",
     )
     .bind(id)
     .fetch_all(db)
     .await?;
     let materials = sqlx::query_as::<_, JobMaterial>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, tax_inclusive, invoiced \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, tax_inclusive, invoiced \
          FROM job_material WHERE job_id = ? ORDER BY id",
     )
     .bind(id)
@@ -545,7 +545,7 @@ pub async fn get_detail(db: &Db, id: i64) -> Result<Option<JobDetail>, DataError
         .map(|t| {
             Ok((
                 labour_amount(t.minutes, t.rate_minor)?,
-                TaxRate::new(t.tax_rate_name.clone(), t.tax_rate_bp, t.tax_inclusive),
+                TaxRate::new(t.tax_rate_name.clone(), t.tax_rate_ppm, t.tax_inclusive),
                 t.invoiced,
             ))
         })
@@ -560,13 +560,13 @@ pub async fn get_detail(db: &Db, id: i64) -> Result<Option<JobDetail>, DataError
                 .ok_or_else(|| DataError::Other("material amount is too large".into()))?;
             Ok((
                 amount,
-                TaxRate::new(m.tax_rate_name.clone(), m.tax_rate_bp, m.tax_inclusive),
+                TaxRate::new(m.tax_rate_name.clone(), m.tax_rate_ppm, m.tax_inclusive),
                 m.invoiced,
             ))
         }))
         .collect::<Result<Vec<_>, DataError>>()?;
     for (amount, rate, invoiced) in entries {
-        if !(0..=100_000).contains(&rate.rate_bp)
+        if !(0..=MAX_RATE_PPM).contains(&rate.rate_ppm)
             || amount.unsigned_abs() > (i64::MAX / 11).unsigned_abs()
         {
             return Err(DataError::Other(
@@ -621,14 +621,14 @@ pub async fn invoice_from_job(db: &Db, id: i64) -> Result<i64, DataError> {
     let customer_id = customer_id
         .ok_or_else(|| DataError::Other("job not found or it has already been invoiced".into()))?;
     let time_entries = sqlx::query_as::<_, TimeEntry>(
-        "SELECT id, date, minutes, rate_minor, description, tax_rate_name, tax_rate_bp, \
+        "SELECT id, date, minutes, rate_minor, description, tax_rate_name, tax_rate_ppm, \
          tax_inclusive, invoiced FROM time_entry WHERE job_id = ? AND invoiced = 0 ORDER BY id",
     )
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
     let materials = sqlx::query_as::<_, JobMaterial>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive, invoiced FROM job_material WHERE job_id = ? AND invoiced = 0 ORDER BY id",
     )
     .bind(id)
@@ -648,7 +648,7 @@ pub async fn invoice_from_job(db: &Db, id: i64) -> Result<i64, DataError> {
             quantity: "1".into(),
             unit_price_minor: labour_amount(t.minutes, t.rate_minor)?,
             tax_rate_name: t.tax_rate_name.clone(),
-            tax_rate_bp: t.tax_rate_bp,
+            tax_rate_ppm: t.tax_rate_ppm,
             tax_inclusive: t.tax_inclusive,
         });
     }
@@ -659,7 +659,7 @@ pub async fn invoice_from_job(db: &Db, id: i64) -> Result<i64, DataError> {
             quantity: m.quantity.clone(),
             unit_price_minor: m.unit_price_minor,
             tax_rate_name: m.tax_rate_name.clone(),
-            tax_rate_bp: m.tax_rate_bp,
+            tax_rate_ppm: m.tax_rate_ppm,
             tax_inclusive: m.tax_inclusive,
         });
     }
@@ -728,7 +728,7 @@ mod tests {
                 rate_minor: 6000,
                 description: "fit consumer unit".into(),
                 tax_rate_name: "No Tax".into(),
-                tax_rate_bp: 0,
+                tax_rate_ppm: 0,
                 tax_inclusive: false,
             },
         )
@@ -743,7 +743,7 @@ mod tests {
                 quantity: "3".into(),
                 unit_price_minor: 500,
                 tax_rate_name: "No Tax".into(),
-                tax_rate_bp: 0,
+                tax_rate_ppm: 0,
                 tax_inclusive: false,
             },
         )
@@ -777,7 +777,7 @@ mod tests {
                 rate_minor: 6000,
                 description: String::new(),
                 tax_rate_name: "No Tax".into(),
-                tax_rate_bp: 0,
+                tax_rate_ppm: 0,
                 tax_inclusive: false,
             },
         )
@@ -826,7 +826,7 @@ mod tests {
             rate_minor: 6000,
             description: String::new(),
             tax_rate_name: "No Tax".into(),
-            tax_rate_bp: 0,
+            tax_rate_ppm: 0,
             tax_inclusive: false,
         };
         let mut invalid_date = valid.clone();
@@ -900,7 +900,7 @@ mod tests {
             quantity: "4".into(),
             unit_price_minor: 2500,
             tax_rate_name: "GST 10%".into(),
-            tax_rate_bp: 1000,
+            tax_rate_ppm: 100_000,
             tax_inclusive: false,
         };
         let q = quotes::create_draft(&pool, customer, &[line], None, "front lawn").await?;

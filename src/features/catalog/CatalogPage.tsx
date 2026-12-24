@@ -7,7 +7,7 @@ import { ipc } from "@/lib/ipc";
 import { useIpcMutation, useIpcQuery } from "@/lib/useIpc";
 import type { Item, ItemInput } from "@/lib/types";
 import { minorToInput, parseMoney, parseWholeNumber, useMoneyFormat } from "@/lib/money";
-import { taxLabel, toChoice } from "@/features/shared/lines";
+import { defaultTax, taxLabel, toChoice } from "@/features/shared/lines";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
@@ -318,6 +318,7 @@ export function CatalogPage() {
 
 function ItemForm({ initial, onDone }: { initial: Draft; onDone: () => void }) {
   const taxQ = useIpcQuery(["tax-rates"], () => ipc.listTaxRates());
+  const settingsQ = useIpcQuery(["settings"], () => ipc.getSettings());
   const createMut = useIpcMutation(
     (i: ItemInput) => ipc.createItem(i),
     [["items"], ["dashboard"]],
@@ -464,7 +465,7 @@ function ItemForm({ initial, onDone }: { initial: Draft; onDone: () => void }) {
               />
             )}
           </Field>
-          <Field label="Default tax">
+          <Field label="Default tax" hint="For a tax-free item, choose a 0% rate.">
             {(p) => (
               <Select
                 {...p}
@@ -473,7 +474,11 @@ function ItemForm({ initial, onDone }: { initial: Draft; onDone: () => void }) {
                   field("default_tax_rate_id", e.target.value ? Number(e.target.value) : null)
                 }
               >
-                <option value="">— None —</option>
+                <option value="">
+                  Business default
+                  {taxQ.data &&
+                    ` (${taxLabel(defaultTax(taxQ.data, settingsQ.data?.default_tax_rate_id))})`}
+                </option>
                 {taxQ.data?.map((r) => (
                   <option key={r.id} value={r.id}>
                     {taxLabel(toChoice(r))}

@@ -39,6 +39,10 @@ INSERT INTO invoice (id, customer_id, number, status, issue_date, total_minor) V
   (1, 1, 'INV-0001', 'issued', '2026-01-10', 1000),
   (2, 1, 'INV-0001', 'issued', '2026-02-10', 2000);
 
+INSERT INTO invoice_line (invoice_id, description, quantity, unit_price_minor, tax_rate_name,
+                          tax_rate_bp, tax_inclusive, net_minor, tax_minor, gross_minor)
+VALUES (1, 'Callout', '1', 833, 'VAT 20%', 2000, 0, 833, 167, 1000);
+
 -- A double-clicked conversion: two drafts linked to one quote.
 INSERT INTO quote (id, customer_id, number, status) VALUES (1, 1, 'Q-0001', 'converted');
 INSERT INTO invoice (id, customer_id, status, source_quote_id) VALUES
@@ -102,6 +106,19 @@ async fn pre_release_database_upgrades_cleanly_and_keeps_a_backup() -> Result<()
             (4, "vat 20% (4)".into(), false),
         ]
     );
+    let ppm: Vec<i64> = sqlx::query_scalar("SELECT rate_ppm FROM tax_rate ORDER BY id")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(
+        ppm,
+        vec![0, 200_000, 0, 175_000],
+        "20% and 17.5% as parts per million"
+    );
+    let line: (i64, i64, i64) =
+        sqlx::query_as("SELECT tax_rate_ppm, net_minor, tax_minor FROM invoice_line")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(line, (200_000, 833, 167), "issued amounts are untouched");
     let defaults: Vec<Option<i64>> =
         sqlx::query_scalar("SELECT default_tax_rate_id FROM item ORDER BY id")
             .fetch_all(&pool)

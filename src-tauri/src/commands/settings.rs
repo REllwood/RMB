@@ -1,7 +1,7 @@
 //! Settings + tax-rate commands.
 
 use rmb_data::db::Db;
-use rmb_data::repos::settings::{self, Settings, TaxRateRow};
+use rmb_data::repos::settings::{self, PresetOutcome, Settings, TaxRateRow};
 use tauri::State;
 
 use crate::error::AppError;
@@ -30,10 +30,10 @@ pub async fn list_tax_rates(db: State<'_, Db>) -> Result<Vec<TaxRateRow>, AppErr
 pub async fn create_tax_rate(
     db: State<'_, Db>,
     name: String,
-    rate_bp: i64,
+    rate_ppm: i64,
     inclusive: bool,
 ) -> Result<i64, AppError> {
-    Ok(settings::create_tax_rate(&db, &name, rate_bp, inclusive).await?)
+    Ok(settings::create_tax_rate(&db, &name, rate_ppm, inclusive).await?)
 }
 
 #[tauri::command]
@@ -41,10 +41,10 @@ pub async fn update_tax_rate(
     db: State<'_, Db>,
     id: i64,
     name: String,
-    rate_bp: i64,
+    rate_ppm: i64,
     inclusive: bool,
 ) -> Result<(), AppError> {
-    settings::update_tax_rate(&db, id, &name, rate_bp, inclusive).await?;
+    settings::update_tax_rate(&db, id, &name, rate_ppm, inclusive).await?;
     Ok(())
 }
 
@@ -71,9 +71,11 @@ pub async fn archive_tax_rate(db: State<'_, Db>, id: i64) -> Result<(), AppError
 }
 
 #[tauri::command]
-pub async fn apply_tax_preset(db: State<'_, Db>, country: String) -> Result<(), AppError> {
-    settings::apply_tax_preset(&db, &country).await?;
-    Ok(())
+pub async fn apply_tax_preset(
+    db: State<'_, Db>,
+    country: String,
+) -> Result<PresetOutcome, AppError> {
+    Ok(settings::apply_tax_preset(&db, &country).await?)
 }
 
 /// Import a business logo: read the chosen file once (size-capped), check it is a complete PNG or

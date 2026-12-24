@@ -29,7 +29,7 @@ vi.mock("@/lib/ipc", () => ({
       currency_locked: false,
     }),
     listTaxRates: async () => [
-      { id: 1, name: "VAT 20%", rate_bp: 2000, inclusive: false, archived: false },
+      { id: 1, name: "VAT 20%", rate_ppm: 200000, inclusive: false, archived: false },
     ],
     listCustomers: async () => [
       {
@@ -59,7 +59,7 @@ vi.mock("@/lib/ipc", () => ({
     ],
     listArchivedItems: async () => [],
     listArchivedTaxRates: async () => [
-      { id: 2, name: "Old rate", rate_bp: 1750, inclusive: false, archived: true },
+      { id: 2, name: "Old rate", rate_ppm: 175000, inclusive: false, archived: true },
     ],
     backupFolder: async () => "/data/backups",
     listInvoices: async () => [
@@ -169,7 +169,7 @@ vi.mock("@/lib/ipc", () => ({
     reportTaxSummary: async () => [
       {
         tax_rate_name: "VAT 20%",
-        tax_rate_bp: 2000,
+        tax_rate_ppm: 200000,
         net_minor: 1000,
         tax_minor: 200,
         gross_minor: 1200,

@@ -6,7 +6,8 @@ import {
   minorToInput,
   parseDecimal,
   parseMoney,
-  parsePercentToBp,
+  parsePercentToPpm,
+  ppmToPercent,
   parseWholeNumber,
 } from "@/lib/money";
 
@@ -73,14 +74,21 @@ describe("other numeric input", () => {
     expect(parseWholeNumber("101", { min: 0, max: 100 })).toBeNull();
   });
 
-  it("parses percentages to basis points with two decimal places", () => {
-    expect(parsePercentToBp("20")).toBe(2_000);
-    expect(parsePercentToBp("12,5")).toBe(1_250);
-    expect(parsePercentToBp("8.88")).toBe(888);
-    expect(parsePercentToBp("8.875")).toBeNull();
-    expect(parsePercentToBp(" ")).toBeNull();
-    expect(parsePercentToBp("-5")).toBeNull();
-    expect(parsePercentToBp("1001")).toBeNull();
+  it("parses percentages to parts per million with four decimal places", () => {
+    expect(parsePercentToPpm("20")).toBe(200_000);
+    expect(parsePercentToPpm("12,5")).toBe(125_000);
+    expect(parsePercentToPpm("8.875")).toBe(88_750);
+    expect(parsePercentToPpm("9.9755")).toBe(99_755);
+    expect(parsePercentToPpm("9.97555")).toBeNull();
+    expect(parsePercentToPpm("1000")).toBe(10_000_000);
+    expect(parsePercentToPpm(" ")).toBeNull();
+    expect(parsePercentToPpm("-5")).toBeNull();
+    expect(parsePercentToPpm("1001")).toBeNull();
+  });
+
+  it("shows a rate as it was typed", () => {
+    for (const typed of ["20", "12.5", "8.875", "9.975", "0", "0.0001"])
+      expect(ppmToPercent(parsePercentToPpm(typed)!)).toBe(typed);
   });
 });
 
@@ -93,8 +101,14 @@ describe("document arithmetic", () => {
   });
 
   it("splits exclusive and inclusive tax per line", () => {
-    expect(lineTaxMinor(10_000, 2_000, false)).toEqual({ net: 10_000, tax: 2_000, gross: 12_000 });
-    expect(lineTaxMinor(11_500, 1_500, true)).toEqual({ net: 10_000, tax: 1_500, gross: 11_500 });
-    expect(lineTaxMinor(100, 1_250, false).tax).toBe(13);
+    expect(lineTaxMinor(10_000, 200_000, false)).toEqual({
+      net: 10_000,
+      tax: 2_000,
+      gross: 12_000,
+    });
+    expect(lineTaxMinor(11_500, 150_000, true)).toEqual({ net: 10_000, tax: 1_500, gross: 11_500 });
+    expect(lineTaxMinor(100, 125_000, false).tax).toBe(13);
+    // New York City: $10,000.00 at 8.875% is $887.50, not the $888.00 that 8.88% gives.
+    expect(lineTaxMinor(1_000_000, 88_750, false).tax).toBe(88_750);
   });
 });

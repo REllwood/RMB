@@ -52,7 +52,7 @@ pub struct QuoteLineRow {
     pub quantity: String,
     pub unit_price_minor: i64,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
     pub net_minor: i64,
     pub tax_minor: i64,
@@ -129,7 +129,7 @@ async fn insert_lines(
         let lt = line_tax(dl.line_amount(), &dl.tax_rate);
         sqlx::query(
             "INSERT INTO quote_line (quote_id, item_id, description, quantity, unit_price_minor, \
-             tax_rate_name, tax_rate_bp, tax_inclusive, net_minor, tax_minor, gross_minor, line_order) \
+             tax_rate_name, tax_rate_ppm, tax_inclusive, net_minor, tax_minor, gross_minor, line_order) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(quote_id)
@@ -138,7 +138,7 @@ async fn insert_lines(
         .bind(dl.quantity.normalize().to_string())
         .bind(l.unit_price_minor)
         .bind(&dl.tax_rate.name)
-        .bind(l.tax_rate_bp)
+        .bind(l.tax_rate_ppm)
         .bind(l.tax_inclusive)
         .bind(lt.net.minor())
         .bind(lt.tax.minor())
@@ -235,7 +235,7 @@ pub async fn get_detail(db: &Db, id: i64) -> Result<Option<QuoteDetail>, DataErr
     .await?;
     let Some(quote) = quote else { return Ok(None) };
     let lines = sqlx::query_as::<_, QuoteLineRow>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive, net_minor, tax_minor, gross_minor FROM quote_line WHERE quote_id = ? ORDER BY line_order",
     )
     .bind(id)
@@ -338,7 +338,7 @@ pub async fn convert_to_invoice(db: &Db, id: i64) -> Result<i64, DataError> {
     let (customer_id, notes) = source
         .ok_or_else(|| DataError::Other("quote not found or it is no longer accepted".into()))?;
     let quote_lines = sqlx::query_as::<_, QuoteLineRow>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive, net_minor, tax_minor, gross_minor FROM quote_line \
          WHERE quote_id = ? ORDER BY line_order",
     )
@@ -353,7 +353,7 @@ pub async fn convert_to_invoice(db: &Db, id: i64) -> Result<i64, DataError> {
             quantity: l.quantity.clone(),
             unit_price_minor: l.unit_price_minor,
             tax_rate_name: l.tax_rate_name.clone(),
-            tax_rate_bp: l.tax_rate_bp,
+            tax_rate_ppm: l.tax_rate_ppm,
             tax_inclusive: l.tax_inclusive,
         })
         .collect();
@@ -397,7 +397,7 @@ mod tests {
             quantity: "10".into(),
             unit_price_minor: 5000,
             tax_rate_name: "VAT 20%".into(),
-            tax_rate_bp: 2000,
+            tax_rate_ppm: 200_000,
             tax_inclusive: false,
         };
         let q = create_draft(&pool, customer, &[line], Some("2026-07-01"), "thanks").await?;
@@ -416,7 +416,7 @@ mod tests {
             quantity: "2".into(),
             unit_price_minor: 5000,
             tax_rate_name: "VAT 20%".into(),
-            tax_rate_bp: 2000,
+            tax_rate_ppm: 200_000,
             tax_inclusive: false,
         };
         let number_before = d.quote.number.clone();
