@@ -711,6 +711,8 @@ mod tests {
             default_due_days: None,
             payment_details: "New bank".into(),
             paper_size: "auto".into(),
+            financial_year_start: 1,
+            tax_basis: "accrual".into(),
             currency_locked: false,
         }
     }

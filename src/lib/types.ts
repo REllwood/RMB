@@ -24,6 +24,10 @@ export interface Settings {
   payment_details: string;
   /** "a4", "letter", or "auto" to follow the currency. */
   paper_size: string;
+  /** Month the financial year starts in (1–12). */
+  financial_year_start: number;
+  /** When tax counts: when invoiced, or when paid. */
+  tax_basis: TaxBasis;
   /** Read-only: an invoice has been issued, so the currency can no longer change. */
   currency_locked: boolean;
 }
@@ -41,10 +45,14 @@ export interface Page<T> {
   total: number;
 }
 
+/** When tax counts: when an invoice is issued, or when each payment is received. */
+export type TaxBasis = "accrual" | "cash";
+
 /** Settings a country preset may have changed (the first one also sets the currency). */
 export interface PresetOutcome {
   currency: string;
   tax_label: string;
+  financial_year_start: number;
   currency_changed: boolean;
 }
 

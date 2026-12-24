@@ -37,8 +37,9 @@ one part of this. RMB is an attempt to cover the whole loop in a single app you 
 - **Payments** — record partial or full payments with method and reference; status flows unpaid →
   part-paid → paid with a live balance. A mis-entered payment can be removed and the status recalculates,
   and any invoice with payments can produce a receipt PDF.
-- **Reports & exports** — tax collected per rate for any period, sales by month and by customer, plus
-  CSV exports of invoices, payments, and customers for your accountant. A void is reported in the
+- **Reports & exports** — tax collected per rate, counted when invoiced or when paid, for any month,
+  quarter, financial year or custom period; sales by month and by customer; and CSV exports of
+  invoices, payments, and customers for your accountant. A void is reported in the
   period it happens, so a period you've already reported never changes. These are operational reports,
   not tax filing or accounting advice.
 - **PDF export** — branded invoice, quote, and receipt PDFs, generated offline, on A4 or US Letter.

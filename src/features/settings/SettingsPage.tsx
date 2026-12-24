@@ -5,7 +5,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useUnsavedChanges } from "@/app/nav";
 import { ipc } from "@/lib/ipc";
 import { useIpcMutation, useIpcQuery } from "@/lib/useIpc";
-import type { Settings, TaxRate } from "@/lib/types";
+import type { Settings, TaxBasis, TaxRate } from "@/lib/types";
+import { MONTHS } from "@/features/reports/periods";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -56,6 +57,8 @@ function businessFields(s: Settings): string {
     s.default_due_days,
     s.payment_details,
     s.paper_size,
+    s.financial_year_start,
+    s.tax_basis,
   ]);
 }
 
@@ -280,7 +283,15 @@ export function SettingsPage() {
     try {
       const outcome = await presetMut.mutateAsync(country);
       // The form keeps its own copy; saving it later must not undo what the preset set.
-      setForm((f) => f && { ...f, currency: outcome.currency, tax_label: outcome.tax_label });
+      setForm(
+        (f) =>
+          f && {
+            ...f,
+            currency: outcome.currency,
+            tax_label: outcome.tax_label,
+            financial_year_start: outcome.financial_year_start,
+          },
+      );
       toast(
         "success",
         outcome.currency_changed
@@ -533,6 +544,36 @@ export function SettingsPage() {
                   value={form.quote_prefix}
                   onChange={(e) => set("quote_prefix", e.target.value)}
                 />
+              )}
+            </Field>
+            <Field label="Financial year starts in" hint="Used for quarters and years in Reports.">
+              {(p) => (
+                <Select
+                  {...p}
+                  value={form.financial_year_start}
+                  onChange={(e) => set("financial_year_start", Number(e.target.value))}
+                >
+                  {MONTHS.map((month, i) => (
+                    <option key={month} value={i + 1}>
+                      {month}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field
+              label="Report tax"
+              hint="The basis the tax report opens on. Ask your accountant if you're not sure."
+            >
+              {(p) => (
+                <Select
+                  {...p}
+                  value={form.tax_basis}
+                  onChange={(e) => set("tax_basis", e.target.value as TaxBasis)}
+                >
+                  <option value="accrual">When invoiced (accrual)</option>
+                  <option value="cash">When paid (cash)</option>
+                </Select>
               )}
             </Field>
             <Field

@@ -29,6 +29,7 @@ import type {
   Settings,
   StockMovement,
   TaxRate,
+  TaxBasis,
   TaxSummaryRow,
   TimeEntryInput,
 } from "@/lib/types";
@@ -161,8 +162,8 @@ export const ipc = {
   runRecurringNow: () => invoke<RunReport>("run_recurring_now"),
 
   // reports + csv exports
-  reportTaxSummary: (from: string | null, to: string | null) =>
-    invoke<TaxSummaryRow[]>("report_tax_summary", { from, to }),
+  reportTaxSummary: (basis: TaxBasis, from: string | null, to: string | null) =>
+    invoke<TaxSummaryRow[]>("report_tax_summary", { basis, from, to }),
   reportSalesMonthly: (from: string | null, to: string | null) =>
     invoke<MonthlySalesRow[]>("report_sales_monthly", { from, to }),
   reportSalesCustomers: (from: string | null, to: string | null) =>

@@ -40,10 +40,24 @@ pub struct Settings {
     /// `a4`, `letter`, or `auto` to follow the currency.
     #[serde(default = "auto_paper")]
     pub paper_size: String,
+    /// Month the financial year starts in (1–12), for report periods.
+    #[serde(default = "january")]
+    pub financial_year_start: i64,
+    /// When tax counts: `accrual` (when invoiced) or `cash` (when paid).
+    #[serde(default = "accrual")]
+    pub tax_basis: String,
     /// Read-only: true once an invoice has been issued, after which the currency can't change
     /// (issued invoices and every total are in that currency).
     #[serde(default)]
     pub currency_locked: bool,
+}
+
+fn january() -> i64 {
+    1
+}
+
+fn accrual() -> String {
+    "accrual".into()
 }
 
 fn auto_paper() -> String {
@@ -61,6 +75,7 @@ pub async fn get(db: &Db) -> Result<Settings, DataError> {
         "SELECT business_name, address, email, phone, logo_path, currency, tax_label, tax_number, \
          prices_tax_inclusive, invoice_prefix, invoice_next_seq, quote_prefix, quote_next_seq, \
          number_pad, default_tax_rate_id, default_due_days, payment_details, paper_size, \
+         financial_year_start, tax_basis, \
          EXISTS(SELECT 1 FROM invoice WHERE status <> 'draft') AS currency_locked \
          FROM settings WHERE id = 1",
     )
@@ -121,6 +136,16 @@ pub async fn update(db: &Db, s: &Settings) -> Result<(), DataError> {
             "paper size must be A4, US Letter or automatic".into(),
         ));
     }
+    if !(1..=12).contains(&s.financial_year_start) {
+        return Err(DataError::Other(
+            "the financial year must start in a month from 1 to 12".into(),
+        ));
+    }
+    if !matches!(s.tax_basis.as_str(), "accrual" | "cash") {
+        return Err(DataError::Other(
+            "tax must be reported on an accrual or cash basis".into(),
+        ));
+    }
     if let Some(tax_id) = s.default_tax_rate_id {
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM tax_rate WHERE id = ? AND archived = 0)",
@@ -150,7 +175,8 @@ pub async fn update(db: &Db, s: &Settings) -> Result<(), DataError> {
     let result = sqlx::query(
         "UPDATE settings SET business_name=?, address=?, email=?, phone=?, currency=?, \
          tax_label=?, tax_number=?, prices_tax_inclusive=?, invoice_prefix=?, quote_prefix=?, \
-         number_pad=?, default_tax_rate_id=?, default_due_days=?, payment_details=?, paper_size=? \
+         number_pad=?, default_tax_rate_id=?, default_due_days=?, payment_details=?, paper_size=?, \
+         financial_year_start=?, tax_basis=? \
          WHERE id = 1",
     )
     .bind(business_name)
@@ -168,6 +194,8 @@ pub async fn update(db: &Db, s: &Settings) -> Result<(), DataError> {
     .bind(s.default_due_days)
     .bind(payment_details)
     .bind(&s.paper_size)
+    .bind(s.financial_year_start)
+    .bind(&s.tax_basis)
     .execute(db)
     .await?;
     if result.rows_affected() != 1 {
@@ -473,14 +501,15 @@ pub fn tax_preset(country: &str) -> Option<Vec<(&'static str, i64)>> {
     }
 }
 
-/// What a country preset sets up besides tax rates: its currency, and what its tax number is called.
-fn country_defaults(country: &str) -> Option<(&'static str, &'static str)> {
+/// What a country preset sets up besides tax rates: its currency, what its tax number is called, and
+/// the month its usual financial year starts.
+fn country_defaults(country: &str) -> Option<(&'static str, &'static str, i64)> {
     match country {
-        "UK" => Some(("GBP", "VAT No.")),
-        "AU" => Some(("AUD", "ABN")),
-        "NZ" => Some(("NZD", "GST No.")),
-        "CA" => Some(("CAD", "GST/HST No.")),
-        "US" => Some(("USD", "Tax ID")),
+        "UK" => Some(("GBP", "VAT No.", 4)),
+        "AU" => Some(("AUD", "ABN", 7)),
+        "NZ" => Some(("NZD", "GST No.", 4)),
+        "CA" => Some(("CAD", "GST/HST No.", 1)),
+        "US" => Some(("USD", "Tax ID", 1)),
         _ => None,
     }
 }
@@ -490,6 +519,7 @@ fn country_defaults(country: &str) -> Option<(&'static str, &'static str)> {
 pub struct PresetOutcome {
     pub currency: String,
     pub tax_label: String,
+    pub financial_year_start: i64,
     pub currency_changed: bool,
 }
 
@@ -538,28 +568,33 @@ pub async fn apply_tax_preset(db: &Db, country: &str) -> Result<PresetOutcome, D
     .bind(first_rate)
     .execute(&mut *tx)
     .await?;
-    if let (true, false, Some((currency, tax_label))) =
+    if let (true, false, Some((currency, tax_label, year_start))) =
         (first_preset, locked, country_defaults(&country))
     {
-        // A label the user has already chosen is kept.
+        // A label or financial year the user has already chosen is kept.
         sqlx::query(
             "UPDATE settings SET currency = ?, \
-             tax_label = CASE WHEN tax_label = 'Tax' THEN ? ELSE tax_label END WHERE id = 1",
+             tax_label = CASE WHEN tax_label = 'Tax' THEN ? ELSE tax_label END, \
+             financial_year_start = CASE WHEN financial_year_start = 1 THEN ? \
+                                         ELSE financial_year_start END WHERE id = 1",
         )
         .bind(currency)
         .bind(tax_label)
+        .bind(year_start)
         .execute(&mut *tx)
         .await?;
     }
-    let (currency, tax_label): (String, String) =
-        sqlx::query_as("SELECT currency, tax_label FROM settings WHERE id = 1")
-            .fetch_one(&mut *tx)
-            .await?;
+    let (currency, tax_label, financial_year_start): (String, String, i64) = sqlx::query_as(
+        "SELECT currency, tax_label, financial_year_start FROM settings WHERE id = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(PresetOutcome {
         currency_changed: currency != old_currency,
         currency,
         tax_label,
+        financial_year_start,
     })
 }
 
@@ -694,7 +729,12 @@ mod tests {
         assert_eq!(get(&pool).await?.tax_label, "ABN");
 
         // Selling into the UK adds its rates without moving the business to pounds.
+        assert_eq!(first.financial_year_start, 7);
         let second = apply_tax_preset(&pool, "UK").await?;
+        assert_eq!(
+            second.financial_year_start, 7,
+            "only the first preset sets it"
+        );
         assert_eq!(second.currency, "AUD");
         assert!(!second.currency_changed);
         Ok(())
@@ -757,6 +797,12 @@ mod tests {
         settings.paper_size = "a3".into();
         assert!(update(&pool, &settings).await.is_err());
         settings.paper_size = "letter".into();
+        settings.financial_year_start = 13;
+        assert!(update(&pool, &settings).await.is_err());
+        settings.financial_year_start = 7;
+        settings.tax_basis = "sometimes".into();
+        assert!(update(&pool, &settings).await.is_err());
+        settings.tax_basis = "cash".into();
         settings.payment_details = "  BSB 000-000\nAcct 1234  ".into();
         settings.number_pad = 0;
         assert!(update(&pool, &settings).await.is_err());
@@ -765,6 +811,10 @@ mod tests {
         let saved = get(&pool).await?;
         assert_eq!(saved.currency, "AUD");
         assert_eq!(saved.paper_size, "letter");
+        assert_eq!(
+            (saved.financial_year_start, saved.tax_basis.as_str()),
+            (7, "cash")
+        );
         assert_eq!(saved.payment_details, "BSB 000-000\nAcct 1234");
         Ok(())
     }

@@ -4,6 +4,7 @@
 //! ones the app rejects) is applied, and everything is checked after every step.
 
 use rmb_data::db::Db;
+use rmb_data::repos::reports::TaxBasis;
 use rmb_data::repos::{customers, invoices, items, payments, reports, settings};
 use rmb_data::DataError;
 
@@ -227,7 +228,14 @@ async fn check(db: &Db, context: &str) -> Result<(), DataError> {
     let live: Vec<_> = rows.iter().filter(|r| r.status != "void").collect();
     let live_total: i64 = live.iter().map(|r| r.total_minor).sum();
     let live_tax: i64 = live.iter().map(|r| r.tax_minor).sum();
-    let tax = reports::tax_summary(db, None, None).await?;
+    let tax = reports::tax_summary(db, TaxBasis::Accrual, None, None).await?;
+    let cash = reports::tax_summary(db, TaxBasis::Cash, None, None).await?;
+    let received = reports::payment_export_rows(db, None, None).await?;
+    assert_eq!(
+        cash.iter().map(|r| r.gross_minor).sum::<i64>(),
+        received.iter().map(|p| p.amount_minor).sum::<i64>(),
+        "{context}: cash-basis tax covers exactly the money received"
+    );
     let months = reports::sales_by_month(db, None, None).await?;
     let by_customer = reports::sales_by_customer(db, None, None).await?;
     assert_eq!(

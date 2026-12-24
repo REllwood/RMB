@@ -3,7 +3,7 @@
 
 use rmb_data::db::Db;
 use rmb_data::repos::customers;
-use rmb_data::repos::reports::{self, CustomerSalesRow, MonthlySalesRow, TaxSummaryRow};
+use rmb_data::repos::reports::{self, CustomerSalesRow, MonthlySalesRow, TaxBasis, TaxSummaryRow};
 use tauri::State;
 
 use crate::error::AppError;
@@ -11,10 +11,11 @@ use crate::error::AppError;
 #[tauri::command]
 pub async fn report_tax_summary(
     db: State<'_, Db>,
+    basis: TaxBasis,
     from: Option<String>,
     to: Option<String>,
 ) -> Result<Vec<TaxSummaryRow>, AppError> {
-    Ok(reports::tax_summary(&db, from.as_deref(), to.as_deref()).await?)
+    Ok(reports::tax_summary(&db, basis, from.as_deref(), to.as_deref()).await?)
 }
 
 #[tauri::command]
