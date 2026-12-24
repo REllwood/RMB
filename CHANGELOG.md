@@ -45,8 +45,9 @@ First release candidate of the v1 core.
 - Dashboard: money owed, overdue, unpaid/draft/paid counts, low stock, and recent invoices. Each
   figure opens the invoices behind it.
 - Invoices, quotes and jobs can be searched by number, customer or work, and filtered by status.
-- Automatic backups on every launch (newest 7 plus one a day for a month), before every upgrade and
-  before every restore, plus manual backup. A restore is validated, copied and upgraded before it
+- Automatic backups on every launch and every day RMB stays open (newest 7 plus one a day for a
+  month), before every upgrade and before every restore, plus manual backup. Every automatic backup
+  can also be copied to a second folder, such as another drive, with a warning when it can't be. A restore is validated, copied and upgraded before it
   replaces anything, and the outcome is reported at the next launch. Logos are embedded in SQLite so a
   database backup is portable without a separate asset folder.
 - A second launch focuses the running window instead of opening the same database twice, and every

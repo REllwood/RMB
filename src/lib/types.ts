@@ -32,6 +32,15 @@ export interface Settings {
   currency_locked: boolean;
 }
 
+/** Where automatic backups go. */
+export interface BackupInfo {
+  automatic_folder: string;
+  /** Also copied here, if chosen. */
+  second_folder: string | null;
+  /** UTC time a second copy was last made. */
+  second_copied_at: string | null;
+}
+
 /** What part of a document list to return (search and filtering happen in the database). */
 export interface ListQuery {
   search: string | null;

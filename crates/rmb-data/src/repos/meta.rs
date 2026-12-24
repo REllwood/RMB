@@ -25,6 +25,25 @@ pub async fn set(db: &Db, key: &str, value: &str) -> Result<(), DataError> {
     Ok(())
 }
 
+/// Set a meta value to the current time (UTC).
+pub async fn set_to_now(db: &Db, key: &str) -> Result<(), DataError> {
+    sqlx::query(
+        "INSERT INTO app_meta (key, value) VALUES (?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(key)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Today on this computer, as `YYYY-MM-DD`.
+pub async fn today(db: &Db) -> Result<String, DataError> {
+    Ok(sqlx::query_scalar("SELECT date('now', 'localtime')")
+        .fetch_one(db)
+        .await?)
+}
+
 /// Remove and return one-off notices that migrations left for the user (`upgrade.notice.*` keys),
 /// in key order. Startup shows them once alongside its other warnings.
 pub async fn take_upgrade_notices(db: &Db) -> Result<Vec<String>, DataError> {

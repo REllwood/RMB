@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/table";
 import { ErrorState, Loading } from "@/components/ui/states";
 import { parsePercentToPpm, parseWholeNumber, ppmToPercent } from "@/lib/money";
-import { formatNumberPreview } from "@/lib/format";
+import { formatNumberPreview, formatTimestamp } from "@/lib/format";
 
 const CURRENCIES = ["USD", "GBP", "EUR", "AUD", "NZD", "CAD"];
 const COUNTRIES: [string, string][] = [
@@ -74,7 +74,7 @@ export function SettingsPage() {
   const toast = useToast();
   const settingsQ = useIpcQuery(["settings"], () => ipc.getSettings());
   const taxQ = useIpcQuery(["tax-rates"], () => ipc.listTaxRates());
-  const backupFolderQ = useIpcQuery(["backup-folder"], () => ipc.backupFolder());
+  const backupQ = useIpcQuery(["backup-info"], () => ipc.backupInfo());
   const versionQ = useIpcQuery(["version"], () => getVersion());
   const logFileQ = useIpcQuery(["log-file"], () => ipc.logFile());
   const [form, setForm] = useState<Settings | null>(null);
@@ -144,6 +144,10 @@ export function SettingsPage() {
   const [taxDraft, setTaxDraft] = useState<TaxDraft | null>(null);
   const [presetCountry, setPresetCountry] = useState("");
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
+  const secondFolderMut = useIpcMutation(
+    (folder: string | null) => ipc.setSecondBackupFolder(folder),
+    [["backup-info"]],
+  );
   const [choosingBackup, setChoosingBackup] = useState(false);
   const [choosingRestore, setChoosingRestore] = useState(false);
   const [choosingLogo, setChoosingLogo] = useState(false);
@@ -214,6 +218,27 @@ export function SettingsPage() {
     }
   }
 
+  async function onChooseSecondFolder() {
+    let folder: string | null;
+    try {
+      folder = await open({
+        directory: true,
+        multiple: false,
+        defaultPath: backupQ.data?.second_folder ?? undefined,
+      });
+    } catch (err) {
+      toast("error", err instanceof Error ? err.message : String(err));
+      return;
+    }
+    if (folder === null) return;
+    try {
+      await secondFolderMut.mutateAsync(folder);
+      toast("success", "Backed up there now, and with every automatic backup from here on.");
+    } catch {
+      // useIpcMutation has already shown the backend error.
+    }
+  }
+
   async function onBackup() {
     setChoosingBackup(true);
     let path: string | null = null;
@@ -244,7 +269,7 @@ export function SettingsPage() {
     try {
       const path = await open({
         multiple: false,
-        defaultPath: backupFolderQ.data,
+        defaultPath: backupQ.data?.automatic_folder,
         filters: [{ name: "RMB backup", extensions: ["sqlite", "db"] }],
       });
       if (typeof path === "string") setConfirmRestore(path);
@@ -976,15 +1001,56 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle>Backup &amp; restore</CardTitle>
           <CardDescription>
-            Your data lives in a single local file. RMB keeps automatic backups (one every time it
-            opens: the latest seven, plus one a day for a month) and a copy before every update.
-            Back up to another drive or cloud folder regularly too.
+            Your data lives in a single local file. RMB backs it up every time it opens and every
+            day it stays open (keeping the latest seven, plus one a day for a month), and before
+            every update.
           </CardDescription>
         </CardHeader>
-        {backupFolderQ.data && (
-          <CardContent className="pb-0 text-sm">
-            <span className="text-muted-foreground">Automatic backups: </span>
-            <span className="break-all font-mono text-xs">{backupFolderQ.data}</span>
+        {backupQ.data && (
+          <CardContent className="space-y-3 pb-5 text-sm">
+            <p>
+              <span className="text-muted-foreground">Automatic backups: </span>
+              <span className="break-all font-mono text-xs">{backupQ.data.automatic_folder}</span>
+            </p>
+            {backupQ.data.second_folder ? (
+              <p>
+                <span className="text-muted-foreground">Second copy: </span>
+                <span className="break-all font-mono text-xs">{backupQ.data.second_folder}</span>
+                {backupQ.data.second_copied_at && (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · last copied {formatTimestamp(backupQ.data.second_copied_at)}
+                  </span>
+                )}
+              </p>
+            ) : (
+              <p className="text-muted-foreground">
+                Those are on the same disk as your data, so they won't help if this computer is lost
+                or its disk fails. Choose a folder on another drive, or one that syncs to the cloud,
+                and RMB will copy every backup there too.
+              </p>
+            )}
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onChooseSecondFolder}
+                loading={secondFolderMut.isPending}
+                loadingLabel="Copying…"
+              >
+                {backupQ.data.second_folder ? "Change folder…" : "Choose a second folder…"}
+              </Button>
+              {backupQ.data.second_folder && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={secondFolderMut.isPending}
+                  onClick={() => secondFolderMut.mutate(null)}
+                >
+                  Stop second copies
+                </Button>
+              )}
+            </div>
           </CardContent>
         )}
         <CardContent className="flex gap-3">

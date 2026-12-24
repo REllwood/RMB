@@ -192,7 +192,11 @@ const ipc = vi.hoisted(() => ({
   getSettings: vi.fn(),
   listTaxRates: vi.fn(),
   listArchivedTaxRates: vi.fn(),
-  backupFolder: vi.fn(async () => "/data/backups"),
+  backupInfo: vi.fn(async () => ({
+    automatic_folder: "/data/backups",
+    second_folder: null,
+    second_copied_at: null,
+  })),
   listCustomers: vi.fn(),
   getCustomer: vi.fn(),
   customerHistory: vi.fn(),

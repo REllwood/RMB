@@ -62,12 +62,13 @@ pub fn run() {
             match tauri::async_runtime::block_on(startup::initialise(&data_dir)) {
                 Ok(pool) => {
                     app.manage(pool.clone());
-                    // The launch backup and recurring generation don't hold up the window; the
-                    // UI refreshes when they finish.
+                    // Backups and recurring generation don't hold up the window; the UI refreshes
+                    // each time they finish.
                     let handle = app.handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        startup::finish_in_background(&pool, &data_dir).await;
-                        let _ = handle.emit("startup-complete", ());
+                    std::thread::spawn(move || {
+                        startup::keep_up_to_date(&pool, &data_dir, || {
+                            let _ = handle.emit("upkeep-complete", ());
+                        });
                     });
                 }
                 Err(message) => report_fatal_startup(app, message),
@@ -79,7 +80,8 @@ pub fn run() {
             commands::set_meta,
             commands::backup::backup_database,
             commands::backup::restore_database,
-            commands::backup::backup_folder,
+            commands::backup::backup_info,
+            commands::backup::set_second_backup_folder,
             commands::dismiss_startup_warning,
             commands::log_file,
             commands::log_ui_error,

@@ -15,12 +15,12 @@ function App() {
     void initTheme().then(setTheme);
   }, []);
 
-  // The launch backup and recurring generation finish after the window opens; refresh what they
-  // may have changed.
+  // Backups and recurring invoices run after the window opens, and again each day it stays open;
+  // refresh what they may have changed.
   useEffect(() => {
     let stop: (() => void) | undefined;
-    listen("startup-complete", () => {
-      for (const key of ["startup-warning", "invoices", "dashboard", "recurring"]) {
+    listen("upkeep-complete", () => {
+      for (const key of ["startup-warning", "backup-info", "invoices", "dashboard", "recurring"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     })

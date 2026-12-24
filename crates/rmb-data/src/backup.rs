@@ -125,6 +125,52 @@ pub async fn auto_backup(
     Ok(dest)
 }
 
+/// The folder RMB makes inside the one chosen for second copies, so rotation only ever touches files
+/// that are its own.
+const SECOND_COPY_FOLDER: &str = "RMB backups";
+
+/// Copy a backup that has just been written into `chosen` (another drive, or a synced folder) and
+/// rotate the copies there. `chosen` must already exist: creating it when a drive isn't plugged in
+/// would quietly put the copy on the disk it is meant to protect against.
+pub fn copy_to_second_folder(
+    written: &Path,
+    chosen: &Path,
+    keep: usize,
+) -> Result<std::path::PathBuf, DataError> {
+    let failed = |e: std::io::Error| DataError::Other(format!("{}: {e}", chosen.display()));
+    if !chosen.is_dir() {
+        return Err(DataError::Other(format!(
+            "{} isn't available",
+            chosen.display()
+        )));
+    }
+    let name = written
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| DataError::Other("the backup has no file name".into()))?;
+    let dir = chosen.join(SECOND_COPY_FOLDER);
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    // Renamed into place once complete, so an unplugged drive can't leave half a backup that looks
+    // like a whole one.
+    let partial = dir.join(format!(".{name}.partial"));
+    let dest = dir.join(name);
+    let copied = std::fs::copy(written, &partial)
+        // Windows only flushes files opened for writing.
+        .and_then(|_| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&partial)?
+                .sync_all()
+        })
+        .and_then(|()| std::fs::rename(&partial, &dest));
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&partial);
+        return Err(failed(error));
+    }
+    prune_auto_backups(&dir, keep, Some(&dest));
+    Ok(dest)
+}
+
 /// How many distinct days keep their newest automatic backup, on top of the newest `keep` files.
 const DAILY_BACKUP_DAYS: usize = 30;
 
