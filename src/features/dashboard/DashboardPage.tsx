@@ -20,15 +20,22 @@ function Stat({
   value,
   icon: Icon,
   tone = "default",
+  onOpen,
 }: {
   label: string;
   value: string;
   icon: IconType;
   tone?: "default" | "primary" | "destructive";
+  /** Opens the list behind the figure. */
+  onOpen: () => void;
 }) {
   return (
-    <Card>
-      <CardContent className="flex items-start justify-between gap-3 pt-6">
+    <Card className="py-0 transition-colors hover:bg-accent/50">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-start justify-between gap-3 rounded-xl p-6 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
         <div className="min-w-0">
           <p className="text-sm text-muted-foreground">{label}</p>
           <p className="mt-1 text-2xl font-semibold tracking-tight break-words tabular-nums">
@@ -45,16 +52,19 @@ function Stat({
         >
           <Icon className="size-4.5" aria-hidden />
         </div>
-      </CardContent>
+      </button>
     </Card>
   );
 }
+
+/** The latest few invoices, whatever their status. */
+const RECENT = { search: null, status: "all", limit: 6 };
 
 export function DashboardPage() {
   const money = useMoneyFormat();
   const goTo = useNav();
   const q = useIpcQuery(["dashboard"], () => ipc.dashboardSummary());
-  const recentQ = useIpcQuery(["invoices"], () => ipc.listInvoices());
+  const recentQ = useIpcQuery(["invoices", RECENT], () => ipc.listInvoices(RECENT));
   const settingsQ = useIpcQuery(["settings"], () => ipc.getSettings());
   const warningQ = useIpcQuery(["startup-warning"], () => ipc.getMeta("startup.warning"));
   const dismissWarning = useIpcMutation(() => ipc.dismissStartupWarning(), [["startup-warning"]]);
@@ -63,7 +73,7 @@ export function DashboardPage() {
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
 
   const s = q.data;
-  const recent = (recentQ.data ?? []).slice(0, 6);
+  const recent = recentQ.data?.rows ?? [];
   const needsSetup = settingsQ.data !== undefined && settingsQ.data.business_name.trim() === "";
 
   return (
@@ -118,16 +128,33 @@ export function DashboardPage() {
             value={money(s.outstanding_minor)}
             icon={Banknote}
             tone="primary"
+            onOpen={() => goTo("invoices", null, { filter: "unpaid" })}
           />
           <Stat
             label="Overdue"
             value={String(s.overdue_count)}
             icon={AlertTriangle}
             tone={s.overdue_count > 0 ? "destructive" : "default"}
+            onOpen={() => goTo("invoices", null, { filter: "overdue" })}
           />
-          <Stat label="Unpaid invoices" value={String(s.unpaid_count)} icon={Hourglass} />
-          <Stat label="Drafts" value={String(s.draft_count)} icon={FileText} />
-          <Stat label="Paid invoices" value={String(s.paid_count)} icon={CheckCircle2} />
+          <Stat
+            label="Unpaid invoices"
+            value={String(s.unpaid_count)}
+            icon={Hourglass}
+            onOpen={() => goTo("invoices", null, { filter: "unpaid" })}
+          />
+          <Stat
+            label="Drafts"
+            value={String(s.draft_count)}
+            icon={FileText}
+            onOpen={() => goTo("invoices", null, { filter: "draft" })}
+          />
+          <Stat
+            label="Paid invoices"
+            value={String(s.paid_count)}
+            icon={CheckCircle2}
+            onOpen={() => goTo("invoices", null, { filter: "paid" })}
+          />
         </div>
       )}
 
@@ -139,6 +166,8 @@ export function DashboardPage() {
           <CardContent>
             {recentQ.error ? (
               <ErrorState error={recentQ.error} onRetry={() => recentQ.refetch()} />
+            ) : recentQ.isLoading ? (
+              <Loading />
             ) : recent.length === 0 ? (
               <p className="text-sm text-muted-foreground">No invoices yet.</p>
             ) : (
@@ -184,7 +213,7 @@ export function DashboardPage() {
                   <li key={it.id}>
                     <button
                       type="button"
-                      onClick={() => goTo("catalog")}
+                      onClick={() => goTo("catalog", null, { search: it.name })}
                       className="flex w-full items-center justify-between rounded-md px-1 py-2 text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <span className="font-medium">{it.name}</span>

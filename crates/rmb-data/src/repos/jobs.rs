@@ -16,6 +16,7 @@ use rmb_domain::Money;
 use crate::db::{begin_write, Db};
 use crate::error::DataError;
 use crate::repos::invoices::{self, LineInput};
+use crate::repos::{like_pattern, ListQuery, Page};
 use crate::validation::valid_business_date;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -192,13 +193,44 @@ pub async fn create(db: &Db, input: &JobInput) -> Result<i64, DataError> {
     Ok(id)
 }
 
-pub async fn list(db: &Db) -> Result<Vec<Job>, DataError> {
-    Ok(sqlx::query_as::<_, Job>(concat!(
+/// `WHERE` for [`list`]: `?1` is the filter, `?2` the search pattern and `?3` whether there is one.
+/// A search looks at the title, description and customer.
+macro_rules! job_list_where {
+    () => {
+        " WHERE j.deleted_at IS NULL \
+          AND (?1 = 'all' OR j.status = ?1 OR (?1 = 'to_invoice' AND j.status <> 'invoiced')) \
+          AND (?3 = 0 OR j.title LIKE ?2 ESCAPE '\\' OR j.description LIKE ?2 ESCAPE '\\' \
+               OR c.name LIKE ?2 ESCAPE '\\')"
+    };
+}
+
+/// Jobs matching `query`, newest first. Filters: `all`, a job status, or `to_invoice` for every job
+/// not yet billed.
+pub async fn list(db: &Db, query: &ListQuery) -> Result<Page<Job>, DataError> {
+    query.check(&["open", "in_progress", "done", "invoiced", "to_invoice"])?;
+    let pattern = like_pattern(query.search.as_deref());
+    let searching = pattern != "%%";
+    let rows = sqlx::query_as::<_, Job>(concat!(
         job_select!(),
-        " WHERE j.deleted_at IS NULL ORDER BY j.id DESC"
+        job_list_where!(),
+        " ORDER BY j.id DESC LIMIT ?4"
     ))
+    .bind(&query.status)
+    .bind(&pattern)
+    .bind(searching)
+    .bind(query.limit)
     .fetch_all(db)
-    .await?)
+    .await?;
+    let total: i64 = sqlx::query_scalar(concat!(
+        "SELECT COUNT(*) FROM job j LEFT JOIN customer c ON c.id = j.customer_id",
+        job_list_where!()
+    ))
+    .bind(&query.status)
+    .bind(&pattern)
+    .bind(searching)
+    .fetch_one(db)
+    .await?;
+    Ok(Page { rows, total })
 }
 
 pub async fn list_for_customer(db: &Db, customer_id: i64) -> Result<Vec<Job>, DataError> {

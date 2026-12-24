@@ -6,7 +6,15 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { cn } from "@/lib/utils";
 import { setTheme, type Theme } from "@/lib/theme";
-import { NavContext, NavTargetContext, UnsavedChangesContext, ViewFocusContext } from "@/app/nav";
+import {
+  NavContext,
+  NavIntentContext,
+  NavTargetContext,
+  UnsavedChangesContext,
+  ViewFocusContext,
+  type GoTo,
+  type NavIntent,
+} from "@/app/nav";
 import { SECTIONS, type SectionId } from "@/app/sections";
 
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
@@ -43,9 +51,10 @@ export function Layout({ initialTheme }: { initialTheme: Theme }) {
   const [active, setActive] = useState<SectionId>("dashboard");
   // Each navigation remounts the section (so clicking the current section returns to its list)
   // and may carry a record for it to open.
-  const [visit, setVisit] = useState<{ key: number; recordId: number | null }>({
+  const [visit, setVisit] = useState<{ key: number; recordId: number | null; intent: NavIntent }>({
     key: 0,
     recordId: null,
+    intent: {},
   });
   const [theme, setThemeState] = useState<Theme>(initialTheme);
   const mainRef = useRef<HTMLElement>(null);
@@ -64,24 +73,24 @@ export function Layout({ initialTheme }: { initialTheme: Theme }) {
     if (dirty) unsavedForms.current.add(form);
     else unsavedForms.current.delete(form);
   }, []);
-  const [leaving, setLeaving] = useState<{ section: SectionId; recordId?: number } | null>(null);
+  const [leaving, setLeaving] = useState<Parameters<GoTo> | null>(null);
 
-  function navigate(section: SectionId, recordId?: number) {
+  const navigate: GoTo = (section, recordId, intent) => {
     setActive(section);
-    setVisit((v) => ({ key: v.key + 1, recordId: recordId ?? null }));
+    setVisit((v) => ({ key: v.key + 1, recordId: recordId ?? null, intent: intent ?? {} }));
     requestFocus();
-  }
+  };
 
-  function goTo(section: SectionId, recordId?: number) {
-    if (unsavedForms.current.size > 0) setLeaving({ section, recordId });
-    else navigate(section, recordId);
-  }
+  const goTo: GoTo = (...to) => {
+    if (unsavedForms.current.size > 0) setLeaving(to);
+    else navigate(...to);
+  };
 
   function discardAndLeave() {
     if (!leaving) return;
     unsavedForms.current.clear();
     setLeaving(null);
-    navigate(leaving.section, leaving.recordId);
+    navigate(...leaving);
   }
 
   function toggleTheme() {
@@ -154,9 +163,11 @@ export function Layout({ initialTheme }: { initialTheme: Theme }) {
           <ViewFocusContext.Provider value={requestFocus}>
             <UnsavedChangesContext.Provider value={reportUnsaved}>
               <NavTargetContext.Provider value={visit.recordId}>
-                <div key={visit.key} className="mx-auto max-w-7xl">
-                  <ErrorBoundary>{renderSection(active)}</ErrorBoundary>
-                </div>
+                <NavIntentContext.Provider value={visit.intent}>
+                  <div key={visit.key} className="mx-auto max-w-7xl">
+                    <ErrorBoundary>{renderSection(active)}</ErrorBoundary>
+                  </div>
+                </NavIntentContext.Provider>
               </NavTargetContext.Provider>
             </UnsavedChangesContext.Provider>
           </ViewFocusContext.Provider>

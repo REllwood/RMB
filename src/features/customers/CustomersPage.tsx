@@ -136,7 +136,14 @@ function CustomerList({ onOpen }: { onOpen: (id: number) => void }) {
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const listQ = useIpcQuery(["customers", search], () => ipc.listCustomers(search || undefined));
+  const listQ = useIpcQuery(
+    ["customers", search],
+    () => ipc.listCustomers(search || undefined),
+    true,
+    {
+      keepPrevious: true,
+    },
+  );
   const createMut = useIpcMutation((i: CustomerInput) => ipc.createCustomer(i), [["customers"]]);
 
   return (
@@ -174,7 +181,7 @@ function CustomerList({ onOpen }: { onOpen: (id: number) => void }) {
         </label>
         <Input
           id="cust-search"
-          placeholder="Search name or email…"
+          placeholder="Search name, email or phone…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -187,7 +194,7 @@ function CustomerList({ onOpen }: { onOpen: (id: number) => void }) {
       ) : listQ.data && listQ.data.length === 0 && search.trim() ? (
         <EmptyState
           title={`No customers match “${search.trim()}”`}
-          description="Check the spelling, or search by part of the name or email."
+          description="Check the spelling, or search by part of the name, email or phone."
         />
       ) : listQ.data && listQ.data.length === 0 ? (
         <EmptyState
@@ -284,16 +291,25 @@ function CustomerDetail({ id, onBack }: { id: number; onBack: () => void }) {
     );
   const c: Customer = q.data;
   const h = historyQ.data;
+  const owed = (h?.invoices ?? [])
+    .filter((i) => i.status === "issued" || i.status === "part_paid")
+    .reduce((sum, i) => sum + i.total_minor - i.paid_minor, 0);
 
   return (
     <>
       <PageHeader
         title={c.name}
-        description={`Customer since ${c.created_at.slice(0, 10)}`}
+        description={`Customer since ${c.created_at.slice(0, 10)}${owed > 0 ? ` · owes ${money(owed)}` : ""}`}
         actions={
           <>
             <Button variant="ghost" onClick={onBack}>
               ← Back to list
+            </Button>
+            <Button onClick={() => goTo("invoices", null, { newForCustomer: id })}>
+              <Plus className="size-4" /> New invoice
+            </Button>
+            <Button variant="outline" onClick={() => goTo("quotes", null, { newForCustomer: id })}>
+              <Plus className="size-4" /> New quote
             </Button>
             <Button variant="outline" onClick={() => setEditing((e) => !e)}>
               <Pencil className="size-4" /> Edit

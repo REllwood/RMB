@@ -1,4 +1,4 @@
-//! Customer repository (soft-deleted; searchable by name/email).
+//! Customer repository (soft-deleted; searchable by name, email or phone).
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -58,7 +58,7 @@ pub async fn list(db: &Db, search: Option<&str>) -> Result<Vec<Customer>, DataEr
     Ok(sqlx::query_as::<_, Customer>(
         "SELECT id, name, email, phone, billing_address, notes, \
          datetime(created_at, 'localtime') AS created_at FROM customer \
-         WHERE deleted_at IS NULL AND (name LIKE ?1 ESCAPE '\\' OR email LIKE ?1 ESCAPE '\\') \
+         WHERE deleted_at IS NULL AND (name LIKE ?1 ESCAPE '\\' OR email LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\') \
          ORDER BY name",
     )
     .bind(like)

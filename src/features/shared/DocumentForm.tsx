@@ -39,11 +39,14 @@ export type DocumentInitial = {
 export function DocumentForm({
   kind,
   initial,
+  customerId: startCustomer,
   onSaved,
   onCancel,
 }: {
   kind: "invoice" | "quote";
   initial?: DocumentInitial;
+  /** The customer to start a new document with, if already known. */
+  customerId?: number;
   onSaved: (id: number) => void;
   onCancel?: () => void;
 }) {
@@ -55,7 +58,9 @@ export function DocumentForm({
   const money = useMoneyFormat();
   const goTo = useNav();
 
-  const [customerId, setCustomerId] = useState<number | null>(initial?.customer_id ?? null);
+  const [customerId, setCustomerId] = useState<number | null>(
+    initial?.customer_id ?? startCustomer ?? null,
+  );
   const [date, setDate] = useState(initial?.date ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   // Lines start once tax rates load so new documents default to the business's main rate.

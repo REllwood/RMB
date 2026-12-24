@@ -21,7 +21,7 @@ use sqlx::FromRow;
 
 use crate::db::{begin_write, Db};
 use crate::error::DataError;
-use crate::repos::items;
+use crate::repos::{items, like_pattern, ListQuery, Page};
 use crate::validation::valid_business_date;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -59,20 +59,33 @@ pub struct InvoiceRow {
     /// The customer's name as frozen on the issued invoice, or the current name for drafts. Deleted
     /// customers keep their name here so historical documents never lose who they were for.
     pub customer_name: String,
+    /// Payments recorded so far.
+    pub paid_minor: i64,
+}
+
+/// The name an invoice shows: frozen at issue, or the customer's current name for a draft.
+macro_rules! invoice_customer_name {
+    () => {
+        "COALESCE(CASE WHEN json_valid(i.customer_snapshot) \
+                       THEN json_extract(i.customer_snapshot, '$.name') END, c.name, '')"
+    };
 }
 
 /// `SELECT` for [`InvoiceRow`] (as a macro so queries stay static strings for sqlx). Callers append
 /// `WHERE`/`ORDER BY` against the aliases `i` (invoice) and `c` (customer).
 macro_rules! invoice_row_select {
     () => {
-        "SELECT i.id, i.customer_id, i.number, i.status, i.issue_date, i.due_date, \
-         i.subtotal_minor, i.tax_minor, i.total_minor, i.notes, \
-         datetime(i.created_at, 'localtime') AS created_at, i.source_quote_id, \
-         i.source_job_id, i.void_date, i.due_days, \
-         COALESCE(CASE WHEN json_valid(i.customer_snapshot) \
-                       THEN json_extract(i.customer_snapshot, '$.name') END, c.name, '') \
-           AS customer_name \
-         FROM invoice i LEFT JOIN customer c ON c.id = i.customer_id"
+        concat!(
+            "SELECT i.id, i.customer_id, i.number, i.status, i.issue_date, i.due_date, \
+             i.subtotal_minor, i.tax_minor, i.total_minor, i.notes, \
+             datetime(i.created_at, 'localtime') AS created_at, i.source_quote_id, \
+             i.source_job_id, i.void_date, i.due_days, ",
+            invoice_customer_name!(),
+            " AS customer_name, \
+             (SELECT COALESCE(SUM(a.amount_minor), 0) FROM payment_allocation a \
+              WHERE a.invoice_id = i.id) AS paid_minor \
+             FROM invoice i LEFT JOIN customer c ON c.id = i.customer_id"
+        )
     };
 }
 
@@ -720,12 +733,139 @@ pub async fn void(db: &Db, id: i64) -> Result<(), DataError> {
     Ok(())
 }
 
-pub async fn list(db: &Db) -> Result<Vec<InvoiceRow>, DataError> {
-    Ok(
-        sqlx::query_as::<_, InvoiceRow>(concat!(invoice_row_select!(), " ORDER BY i.id DESC"))
-            .fetch_all(db)
-            .await?,
+/// Filters [`list`] understands besides `all`: a stored status, or a group. `unpaid` is anything
+/// issued with money owing; `overdue` is the part of that past its due date (local time).
+const LIST_FILTERS: [&str; 5] = ["draft", "unpaid", "overdue", "paid", "void"];
+
+/// `WHERE` for [`list`]: `?1` is the filter, `?2` the search pattern and `?3` whether there is one.
+/// A search looks at the number, the customer and what was billed.
+macro_rules! invoice_list_where {
+    () => {
+        concat!(
+            " WHERE (?1 = 'all' OR i.status = ?1 \
+                OR (?1 IN ('unpaid', 'overdue') AND i.status IN ('issued', 'part_paid') \
+                    AND (?1 = 'unpaid' OR i.due_date < date('now', 'localtime')))) \
+              AND (?3 = 0 OR i.number LIKE ?2 ESCAPE '\\' OR ",
+            invoice_customer_name!(),
+            " LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM invoice_line l \
+                WHERE l.invoice_id = i.id AND l.description LIKE ?2 ESCAPE '\\'))"
+        )
+    };
+}
+
+/// Matching invoices and what they add up to.
+#[derive(Debug, Clone, Serialize)]
+pub struct InvoicePage {
+    #[serde(flatten)]
+    pub page: Page<InvoiceRow>,
+    /// Still owed across every match, not only the rows returned.
+    pub owed_minor: i64,
+}
+
+/// Invoices matching `query`, newest first; unpaid ones come longest-due first, since that's the
+/// order to chase them in.
+pub async fn list(db: &Db, query: &ListQuery) -> Result<InvoicePage, DataError> {
+    query.check(&LIST_FILTERS)?;
+    let pattern = like_pattern(query.search.as_deref());
+    let searching = pattern != "%%";
+    let rows = sqlx::query_as::<_, InvoiceRow>(concat!(
+        invoice_row_select!(),
+        invoice_list_where!(),
+        " ORDER BY CASE WHEN ?1 IN ('unpaid', 'overdue') \
+                        THEN COALESCE(i.due_date, '9999-12-31') END, i.id DESC LIMIT ?4"
+    ))
+    .bind(&query.status)
+    .bind(&pattern)
+    .bind(searching)
+    .bind(query.limit)
+    .fetch_all(db)
+    .await?;
+    let (total, owed_minor): (i64, i64) = sqlx::query_as(concat!(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN i.status IN ('issued', 'part_paid') \
+           THEN i.total_minor - (SELECT COALESCE(SUM(a.amount_minor), 0) \
+                                 FROM payment_allocation a WHERE a.invoice_id = i.id) \
+           ELSE 0 END), 0) FROM invoice i LEFT JOIN customer c ON c.id = i.customer_id",
+        invoice_list_where!()
+    ))
+    .bind(&query.status)
+    .bind(&pattern)
+    .bind(searching)
+    .fetch_one(db)
+    .await?;
+    Ok(InvoicePage {
+        page: Page { rows, total },
+        owed_minor,
+    })
+}
+
+/// A copy of stored document lines as input for a new document. A line whose catalogue item has
+/// since been archived is kept as a custom line, so an old document can still be copied.
+pub(crate) async fn unlink_archived_items(
+    conn: &mut sqlx::SqliteConnection,
+    lines: &mut [LineInput],
+) -> Result<(), DataError> {
+    for line in lines {
+        let Some(item_id) = line.item_id else {
+            continue;
+        };
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM item WHERE id = ? AND deleted_at IS NULL)",
+        )
+        .bind(item_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !active {
+            line.item_id = None;
+        }
+    }
+    Ok(())
+}
+
+/// Start a new draft with the same customer, lines and notes as an existing invoice — to reissue a
+/// voided one with a correction, or to bill the same thing again. Dates and links aren't copied.
+pub async fn copy(db: &Db, id: i64) -> Result<i64, DataError> {
+    let mut tx = begin_write(db).await?;
+    let source: Option<(i64, String, String, bool)> = sqlx::query_as(
+        "SELECT customer_id, notes, status, \
+           source_quote_id IS NOT NULL OR source_job_id IS NOT NULL FROM invoice WHERE id = ?",
     )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (customer_id, notes, status, sourced) =
+        source.ok_or_else(|| DataError::Other("invoice not found".into()))?;
+    if status == "void" && sourced {
+        // Voiding handed that work back, so a copy would let it be billed twice.
+        return Err(DataError::Other(
+            "voiding this invoice returned its work to the quote or job it came from; invoice that \
+             again instead"
+                .into(),
+        ));
+    }
+    let rows = sqlx::query_as::<_, InvoiceLineRow>(
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
+         tax_inclusive, net_minor, tax_minor, gross_minor FROM invoice_line WHERE invoice_id = ? \
+         ORDER BY line_order",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut lines: Vec<LineInput> = rows
+        .into_iter()
+        .map(|l| LineInput {
+            item_id: l.item_id,
+            description: l.description,
+            quantity: l.quantity,
+            unit_price_minor: l.unit_price_minor,
+            tax_rate_name: l.tax_rate_name,
+            tax_rate_ppm: l.tax_rate_ppm,
+            tax_inclusive: l.tax_inclusive,
+        })
+        .collect();
+    unlink_archived_items(&mut tx, &mut lines).await?;
+    let copy_id = create_draft_on(&mut tx, customer_id, &lines, None, &notes).await?;
+    tx.commit().await?;
+    Ok(copy_id)
 }
 
 pub async fn list_for_customer(db: &Db, customer_id: i64) -> Result<Vec<InvoiceRow>, DataError> {

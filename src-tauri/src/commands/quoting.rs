@@ -3,13 +3,19 @@
 use rmb_data::db::Db;
 use rmb_data::repos::invoices::LineInput;
 use rmb_data::repos::quotes::{self, QuoteDetail, QuoteRow};
+use rmb_data::repos::{ListQuery, Page};
 use tauri::State;
 
 use crate::error::AppError;
 
 #[tauri::command]
-pub async fn list_quotes(db: State<'_, Db>) -> Result<Vec<QuoteRow>, AppError> {
-    Ok(quotes::list(&db).await?)
+pub async fn list_quotes(db: State<'_, Db>, query: ListQuery) -> Result<Page<QuoteRow>, AppError> {
+    Ok(quotes::list(&db, &query).await?)
+}
+
+#[tauri::command]
+pub async fn copy_quote(db: State<'_, Db>, id: i64) -> Result<i64, AppError> {
+    Ok(quotes::copy(&db, id).await?)
 }
 
 #[tauri::command]

@@ -23,6 +23,8 @@ First release candidate of the v1 core.
 - Recurring invoices: weekly through yearly schedules with optional end date and payment terms
   (a schedule without its own terms uses the default payment terms). Due schedules draft themselves
   at startup, catching up on any periods missed while the app was closed.
+- Copy any issued invoice or finished quote to a new draft, so a voided invoice can be corrected and
+  reissued without retyping it. Issuing warns when it sells more than is in stock.
 - Payments: partial or full with method and reference, overpayments rejected, mis-entries removable
   (status re-derives), and per-invoice payment history.
 
@@ -35,7 +37,9 @@ First release candidate of the v1 core.
   and any character still without one is named instead of silently printing as a box.
   Unit prices before tax always multiply out to the amount printed beside them, and each tax rate
   reads the same in the line table and the totals.
-- Dashboard: money owed, overdue, unpaid/draft/paid counts, low stock, and recent invoices.
+- Dashboard: money owed, overdue, unpaid/draft/paid counts, low stock, and recent invoices. Each
+  figure opens the invoices behind it.
+- Invoices, quotes and jobs can be searched by number, customer or work, and filtered by status.
 - Automatic backups on every launch (newest 7 plus one a day for a month), before every upgrade and
   before every restore, plus manual backup. A restore is validated, copied and upgraded before it
   replaces anything, and the outcome is reported at the next launch. Logos are embedded in SQLite so a

@@ -11,6 +11,7 @@ use crate::error::DataError;
 use crate::repos::invoices::{
     self, to_doc_line, validate_draft_metadata, validate_line_items, validated_totals, LineInput,
 };
+use crate::repos::{like_pattern, ListQuery, Page};
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct QuoteRow {
@@ -29,6 +30,9 @@ pub struct QuoteRow {
     pub customer_name: String,
     /// The number of the invoice it was converted to, once that invoice is issued.
     pub converted_invoice_number: Option<String>,
+    /// The job it was converted to, if any.
+    pub converted_job_id: Option<i64>,
+    pub converted_job_title: Option<String>,
 }
 
 /// `SELECT` for [`QuoteRow`] (a macro so queries stay static strings for sqlx); callers append
@@ -38,9 +42,11 @@ macro_rules! quote_row_select {
         "SELECT q.id, q.customer_id, q.number, q.status, q.valid_until, q.subtotal_minor, \
          q.tax_minor, q.total_minor, q.notes, q.converted_invoice_id, \
          datetime(q.created_at, 'localtime') AS created_at, COALESCE(c.name, '') AS customer_name, \
-         ci.number AS converted_invoice_number \
+         ci.number AS converted_invoice_number, \
+         cj.id AS converted_job_id, cj.title AS converted_job_title \
          FROM quote q LEFT JOIN customer c ON c.id = q.customer_id \
-         LEFT JOIN invoice ci ON ci.id = q.converted_invoice_id"
+         LEFT JOIN invoice ci ON ci.id = q.converted_invoice_id \
+         LEFT JOIN job cj ON cj.source_quote_id = q.id AND cj.deleted_at IS NULL"
     };
 }
 
@@ -206,13 +212,80 @@ pub async fn update_draft(
     Ok(())
 }
 
-pub async fn list(db: &Db) -> Result<Vec<QuoteRow>, DataError> {
-    Ok(sqlx::query_as::<_, QuoteRow>(concat!(
+/// `WHERE` for [`list`]: `?1` is the status filter, `?2` the search pattern and `?3` whether there
+/// is one. A search looks at the number, the customer and what was quoted.
+macro_rules! quote_list_where {
+    () => {
+        " WHERE q.deleted_at IS NULL AND (?1 = 'all' OR q.status = ?1) \
+          AND (?3 = 0 OR q.number LIKE ?2 ESCAPE '\\' OR c.name LIKE ?2 ESCAPE '\\' \
+               OR EXISTS (SELECT 1 FROM quote_line l \
+                          WHERE l.quote_id = q.id AND l.description LIKE ?2 ESCAPE '\\'))"
+    };
+}
+
+/// Quotes matching `query`, newest first. Filters: `all` or a quote status.
+pub async fn list(db: &Db, query: &ListQuery) -> Result<Page<QuoteRow>, DataError> {
+    query.check(&[
+        "draft",
+        "sent",
+        "accepted",
+        "declined",
+        "expired",
+        "converted",
+    ])?;
+    let pattern = like_pattern(query.search.as_deref());
+    let searching = pattern != "%%";
+    let rows = sqlx::query_as::<_, QuoteRow>(concat!(
         quote_row_select!(),
-        " WHERE q.deleted_at IS NULL ORDER BY q.id DESC"
+        quote_list_where!(),
+        " ORDER BY q.id DESC LIMIT ?4"
     ))
+    .bind(&query.status)
+    .bind(&pattern)
+    .bind(searching)
+    .bind(query.limit)
     .fetch_all(db)
-    .await?)
+    .await?;
+    let total: i64 = sqlx::query_scalar(concat!(
+        "SELECT COUNT(*) FROM quote q LEFT JOIN customer c ON c.id = q.customer_id",
+        quote_list_where!()
+    ))
+    .bind(&query.status)
+    .bind(&pattern)
+    .bind(searching)
+    .fetch_one(db)
+    .await?;
+    Ok(Page { rows, total })
+}
+
+/// Start a new draft quote with the same customer, lines and notes as an existing one — to revise an
+/// accepted, declined or expired quote, or quote the same work again.
+pub async fn copy(db: &Db, id: i64) -> Result<i64, DataError> {
+    let detail = get_detail(db, id)
+        .await?
+        .ok_or_else(|| DataError::Other("quote not found".into()))?;
+    let mut lines: Vec<LineInput> = detail.lines.iter().map(to_line_input).collect();
+    invoices::unlink_archived_items(&mut *db.acquire().await?, &mut lines).await?;
+    create_draft(
+        db,
+        detail.quote.customer_id,
+        &lines,
+        None,
+        &detail.quote.notes,
+    )
+    .await
+}
+
+fn to_line_input(l: &QuoteLineRow) -> LineInput {
+    LineInput {
+        item_id: l.item_id,
+        description: l.description.clone(),
+        quantity: l.quantity.clone(),
+        unit_price_minor: l.unit_price_minor,
+        tax_rate_name: l.tax_rate_name.clone(),
+        tax_rate_ppm: l.tax_rate_ppm,
+        tax_inclusive: l.tax_inclusive,
+    }
 }
 
 pub async fn list_for_customer(db: &Db, customer_id: i64) -> Result<Vec<QuoteRow>, DataError> {
@@ -345,18 +418,7 @@ pub async fn convert_to_invoice(db: &Db, id: i64) -> Result<i64, DataError> {
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    let lines: Vec<LineInput> = quote_lines
-        .iter()
-        .map(|l| LineInput {
-            item_id: l.item_id,
-            description: l.description.clone(),
-            quantity: l.quantity.clone(),
-            unit_price_minor: l.unit_price_minor,
-            tax_rate_name: l.tax_rate_name.clone(),
-            tax_rate_ppm: l.tax_rate_ppm,
-            tax_inclusive: l.tax_inclusive,
-        })
-        .collect();
+    let lines: Vec<LineInput> = quote_lines.iter().map(to_line_input).collect();
 
     let invoice_id = invoices::create_draft_on(&mut tx, customer_id, &lines, None, &notes).await?;
     sqlx::query("UPDATE quote SET converted_invoice_id = ? WHERE id = ?")

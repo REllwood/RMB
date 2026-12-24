@@ -50,7 +50,7 @@ const ipc = vi.hoisted(() => ({
     paid_count: 0,
     low_stock: [],
   })),
-  listInvoices: vi.fn(async () => []),
+  listInvoices: vi.fn(async () => ({ rows: [], total: 0, owed_minor: 0 })),
   listCustomers: vi.fn(async () => []),
   createCustomer: vi.fn(async () => 7),
   listTaxRates: vi.fn(async () => []),

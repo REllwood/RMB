@@ -4,7 +4,7 @@ const frontendSource = readFileSync("src/lib/ipc.ts", "utf8");
 const backendSource = readFileSync("src-tauri/src/lib.rs", "utf8");
 
 const frontendCommands = [
-  ...frontendSource.matchAll(/\binvoke(?:<[^>]+>)?\(\s*"([a-z0-9_]+)"/g),
+  ...frontendSource.matchAll(/\binvoke(?:<[^("]+>)?\(\s*"([a-z0-9_]+)"/g),
 ].map((match) => match[1]);
 
 const handler = backendSource.match(/\.invoke_handler\(tauri::generate_handler!\[([\s\S]*?)\]\)/);

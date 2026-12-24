@@ -35,7 +35,7 @@ vi.mock("@/lib/ipc", () => ({
       paid_count: 0,
       low_stock: [],
     }),
-    listInvoices: async () => [],
+    listInvoices: async () => ({ rows: [], total: 0, owed_minor: 0 }),
   },
 }));
 

@@ -100,6 +100,7 @@ const invoiceRow: InvoiceRow = {
   void_date: null,
   due_days: null,
   customer_name: "Jane Doe",
+  paid_minor: 500,
 };
 
 function invoice(row: Partial<InvoiceRow> = {}, paid = 500): InvoiceDetail {
@@ -128,6 +129,8 @@ const quote: QuoteDetail = {
     created_at: "2026-06-05",
     customer_name: "Jane Doe",
     converted_invoice_number: null,
+    converted_job_id: null,
+    converted_job_title: null,
   },
   lines: [line],
   tax_summary: "[]",
@@ -192,12 +195,12 @@ const ipc = vi.hoisted(() => ({
   listItems: vi.fn(),
   listArchivedItems: vi.fn(async () => []),
   itemMovements: vi.fn(async () => []),
-  listInvoices: vi.fn(async () => []),
+  listInvoices: vi.fn(async () => ({ rows: [], total: 0, owed_minor: 0 })),
   getInvoice: vi.fn(),
   invoicePayments: vi.fn(),
-  listQuotes: vi.fn(async () => []),
+  listQuotes: vi.fn(async () => ({ rows: [], total: 0 })),
   getQuote: vi.fn(),
-  listJobs: vi.fn(async () => []),
+  listJobs: vi.fn(async () => ({ rows: [], total: 0 })),
   getJob: vi.fn(),
   listRecurring: vi.fn(async () => []),
 }));
