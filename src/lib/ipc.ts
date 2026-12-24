@@ -16,6 +16,7 @@ import type {
   LineInput,
   MonthlySalesRow,
   Payment,
+  PresetOutcome,
   QuoteDetail,
   QuoteRow,
   RecurringDetail,
@@ -48,14 +49,14 @@ export const ipc = {
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (value: Settings) => invoke<void>("update_settings", { value }),
   listTaxRates: () => invoke<TaxRate[]>("list_tax_rates"),
-  createTaxRate: (name: string, rateBp: number, inclusive: boolean) =>
-    invoke<number>("create_tax_rate", { name, rateBp, inclusive }),
-  updateTaxRate: (id: number, name: string, rateBp: number, inclusive: boolean) =>
-    invoke<void>("update_tax_rate", { id, name, rateBp, inclusive }),
+  createTaxRate: (name: string, ratePpm: number, inclusive: boolean) =>
+    invoke<number>("create_tax_rate", { name, ratePpm, inclusive }),
+  updateTaxRate: (id: number, name: string, ratePpm: number, inclusive: boolean) =>
+    invoke<void>("update_tax_rate", { id, name, ratePpm, inclusive }),
   archiveTaxRate: (id: number) => invoke<void>("archive_tax_rate", { id }),
   listArchivedTaxRates: () => invoke<TaxRate[]>("list_archived_tax_rates"),
   restoreTaxRate: (id: number) => invoke<void>("restore_tax_rate", { id }),
-  applyTaxPreset: (country: string) => invoke<void>("apply_tax_preset", { country }),
+  applyTaxPreset: (country: string) => invoke<PresetOutcome>("apply_tax_preset", { country }),
   setLogo: (src: string) => invoke<string>("set_logo", { src }),
   clearLogo: () => invoke<void>("clear_logo"),
 

@@ -12,7 +12,7 @@ use rmb_domain::document::{total_lines, DocumentLine};
 use rmb_domain::inventory::MovementReason;
 use rmb_domain::numbering::format_number;
 use rmb_domain::status::{payment_status, InvoiceStatus};
-use rmb_domain::tax::{line_tax, DocumentTotals, TaxRate};
+use rmb_domain::tax::{line_tax, DocumentTotals, TaxRate, MAX_RATE_PPM};
 use rmb_domain::Money;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -31,7 +31,7 @@ pub struct LineInput {
     pub quantity: String, // exact decimal as string
     pub unit_price_minor: i64,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
 }
 
@@ -84,7 +84,7 @@ pub struct InvoiceLineRow {
     pub quantity: String,
     pub unit_price_minor: i64,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
     pub net_minor: i64,
     pub tax_minor: i64,
@@ -141,9 +141,7 @@ pub(crate) fn to_doc_line(l: &LineInput) -> Result<DocumentLine, DataError> {
             "tax-rate names cannot exceed 100 characters".into(),
         ));
     }
-    // This broad upper bound still permits unusual excise rates while ruling out invalid values
-    // that could overflow document arithmetic (100_000 bp = 1,000%).
-    if !(0..=100_000).contains(&l.tax_rate_bp) {
+    if !(0..=MAX_RATE_PPM).contains(&l.tax_rate_ppm) {
         return Err(DataError::Other(
             "tax rate must be between 0% and 1,000%".into(),
         ));
@@ -164,7 +162,7 @@ pub(crate) fn to_doc_line(l: &LineInput) -> Result<DocumentLine, DataError> {
         description.to_owned(),
         qty,
         Money::from_minor(l.unit_price_minor),
-        TaxRate::new(tax_rate_name.to_owned(), l.tax_rate_bp, l.tax_inclusive),
+        TaxRate::new(tax_rate_name.to_owned(), l.tax_rate_ppm, l.tax_inclusive),
     ))
 }
 
@@ -335,7 +333,7 @@ async fn insert_lines(
         let lt = line_tax(dl.line_amount(), &dl.tax_rate);
         sqlx::query(
             "INSERT INTO invoice_line (invoice_id, item_id, description, quantity, unit_price_minor, \
-             tax_rate_name, tax_rate_bp, tax_inclusive, net_minor, tax_minor, gross_minor, line_order) \
+             tax_rate_name, tax_rate_ppm, tax_inclusive, net_minor, tax_minor, gross_minor, line_order) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(invoice_id)
@@ -344,7 +342,7 @@ async fn insert_lines(
         .bind(dl.quantity.normalize().to_string())
         .bind(l.unit_price_minor)
         .bind(&dl.tax_rate.name)
-        .bind(l.tax_rate_bp)
+        .bind(l.tax_rate_ppm)
         .bind(l.tax_inclusive)
         .bind(lt.net.minor())
         .bind(lt.tax.minor())
@@ -751,7 +749,7 @@ pub async fn get_detail(db: &Db, id: i64) -> Result<Option<InvoiceDetail>, DataE
     };
 
     let lines = sqlx::query_as::<_, InvoiceLineRow>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive, net_minor, tax_minor, gross_minor FROM invoice_line WHERE invoice_id = ? ORDER BY line_order",
     )
     .bind(id)
@@ -832,14 +830,14 @@ mod tests {
         .unwrap()
     }
 
-    fn line(item_id: Option<i64>, qty: &str, price: i64, bp: i64) -> LineInput {
+    fn line(item_id: Option<i64>, qty: &str, price: i64, ppm: i64) -> LineInput {
         LineInput {
             item_id,
             description: "Work".into(),
             quantity: qty.into(),
             unit_price_minor: price,
             tax_rate_name: "VAT 20%".into(),
-            tax_rate_bp: bp,
+            tax_rate_ppm: ppm,
             tax_inclusive: false,
         }
     }
@@ -880,7 +878,7 @@ mod tests {
         let inv = create_draft(
             &pool,
             customer,
-            &[line(Some(item), "3", 1000, 2000)],
+            &[line(Some(item), "3", 1000, 200_000)],
             None,
             "",
         )
@@ -964,7 +962,7 @@ mod tests {
             &pool,
             inv,
             customer,
-            &[line(None, "2", 2500, 2000)],
+            &[line(None, "2", 2500, 200_000)],
             Some("2026-07-01"),
             "v2",
         )
@@ -1048,12 +1046,12 @@ mod tests {
         pool: Db,
     ) -> Result<(), DataError> {
         let customer = seed_customer(&pool).await;
-        let mut discount = line(None, "1", -2500, 2000);
+        let mut discount = line(None, "1", -2500, 200_000);
         discount.description = "Loyalty discount".into();
         let inv = create_draft(
             &pool,
             customer,
-            &[line(None, "1", 10000, 2000), discount.clone()],
+            &[line(None, "1", 10000, 200_000), discount.clone()],
             None,
             "",
         )
@@ -1069,7 +1067,7 @@ mod tests {
             create_draft(
                 &pool,
                 customer,
-                &[line(None, "1", 10000, 2000), too_big],
+                &[line(None, "1", 10000, 200_000), too_big],
                 None,
                 ""
             )

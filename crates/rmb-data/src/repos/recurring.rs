@@ -56,7 +56,7 @@ pub struct RecurringLineRow {
     pub quantity: String,
     pub unit_price_minor: i64,
     pub tax_rate_name: String,
-    pub tax_rate_bp: i64,
+    pub tax_rate_ppm: i64,
     pub tax_inclusive: bool,
 }
 
@@ -260,7 +260,7 @@ async fn insert_lines(
         let line = to_doc_line(l)?;
         sqlx::query(
             "INSERT INTO recurring_invoice_line (recurring_id, item_id, description, quantity, \
-             unit_price_minor, tax_rate_name, tax_rate_bp, tax_inclusive, line_order) \
+             unit_price_minor, tax_rate_name, tax_rate_ppm, tax_inclusive, line_order) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(recurring_id)
@@ -269,7 +269,7 @@ async fn insert_lines(
         .bind(line.quantity.normalize().to_string())
         .bind(l.unit_price_minor)
         .bind(&line.tax_rate.name)
-        .bind(l.tax_rate_bp)
+        .bind(l.tax_rate_ppm)
         .bind(l.tax_inclusive)
         .bind(i as i64)
         .execute(&mut *conn)
@@ -385,7 +385,7 @@ async fn line_inputs_on(
     id: i64,
 ) -> Result<Vec<LineInput>, DataError> {
     let rows = sqlx::query_as::<_, RecurringLineRow>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive FROM recurring_invoice_line WHERE recurring_id = ? ORDER BY line_order",
     )
     .bind(id)
@@ -401,7 +401,7 @@ fn to_line_input(l: &RecurringLineRow) -> LineInput {
         quantity: l.quantity.clone(),
         unit_price_minor: l.unit_price_minor,
         tax_rate_name: l.tax_rate_name.clone(),
-        tax_rate_bp: l.tax_rate_bp,
+        tax_rate_ppm: l.tax_rate_ppm,
         tax_inclusive: l.tax_inclusive,
     }
 }
@@ -536,7 +536,7 @@ pub async fn delete(db: &Db, id: i64) -> Result<(), DataError> {
 
 async fn lines_for(db: &Db, id: i64) -> Result<Vec<RecurringLineRow>, DataError> {
     Ok(sqlx::query_as::<_, RecurringLineRow>(
-        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_bp, \
+        "SELECT id, item_id, description, quantity, unit_price_minor, tax_rate_name, tax_rate_ppm, \
          tax_inclusive FROM recurring_invoice_line WHERE recurring_id = ? ORDER BY line_order",
     )
     .bind(id)
@@ -766,7 +766,7 @@ mod tests {
             quantity: "1".into(),
             unit_price_minor: price,
             tax_rate_name: "GST 10%".into(),
-            tax_rate_bp: 1000,
+            tax_rate_ppm: 100_000,
             tax_inclusive: false,
         }
     }

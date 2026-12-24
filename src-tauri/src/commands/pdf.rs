@@ -83,9 +83,21 @@ struct CustomerSnapshot {
 #[derive(Debug, Deserialize)]
 struct StoredTaxSummary {
     rate_name: String,
-    rate_bp: i64,
+    #[serde(default)]
+    rate_ppm: Option<i64>,
+    /// Basis points (1% = 100), as documents saved before rates had four decimals recorded it.
+    #[serde(default)]
+    rate_bp: Option<i64>,
     taxable_net: i64,
     tax: i64,
+}
+
+impl StoredTaxSummary {
+    fn ppm(&self) -> i64 {
+        self.rate_ppm
+            .or(self.rate_bp.map(|bp| bp.saturating_mul(100)))
+            .unwrap_or(0)
+    }
 }
 
 struct InvoiceIdentity {
@@ -172,7 +184,7 @@ fn document_totals(
     } else {
         for summary in &summaries {
             // The same percentage as the line table, added only when the name doesn't say it.
-            let percentage = percent_label(summary.rate_bp);
+            let percentage = percent_label(summary.ppm());
             let rate = if names_rate(&summary.rate_name, &percentage) {
                 summary.rate_name.clone()
             } else {
@@ -230,19 +242,14 @@ struct PdfLine<'a> {
     description: &'a str,
     quantity: &'a str,
     unit_price_minor: i64,
-    tax_rate_bp: i64,
+    tax_rate_ppm: i64,
     tax_inclusive: bool,
     net_minor: i64,
 }
 
-/// "20%", "12.5%", "0%".
-fn percent_label(rate_bp: i64) -> String {
-    let whole = rate_bp / 100;
-    match rate_bp % 100 {
-        0 => format!("{whole}%"),
-        cents if cents % 10 == 0 => format!("{whole}.{}%", cents / 10),
-        cents => format!("{whole}.{cents:02}%"),
-    }
+/// "20%", "12.5%", "8.875%", "0%".
+fn percent_label(rate_ppm: i64) -> String {
+    format!("{}%", Decimal::new(rate_ppm, 4).normalize())
 }
 
 /// Whether a tax-rate name already states its percentage: "VAT 20%" for 20%, but not "VAT 120%".
@@ -261,7 +268,7 @@ const MAX_UNIT_PRICE_EXTRA_DECIMALS: u32 = 4;
 /// before tax, so the unit price shows as $8.697, where a rounded $8.70 × 3 would be $26.10.
 fn unit_ex_tax(line: &PdfLine<'_>) -> Decimal {
     let entered = Decimal::from(line.unit_price_minor);
-    if !line.tax_inclusive || line.tax_rate_bp == 0 {
+    if !line.tax_inclusive || line.tax_rate_ppm == 0 {
         return entered;
     }
     let Some(quantity) = Decimal::from_str(line.quantity.trim())
@@ -290,7 +297,7 @@ fn unit_ex_tax(line: &PdfLine<'_>) -> Decimal {
 /// The line table: prices and amounts before tax with each line's rate, as a tax invoice needs.
 /// A document with no tax on any line keeps the simpler four-column layout.
 fn line_table(lines: &[PdfLine<'_>], currency: &str) -> (Vec<&'static str>, Vec<Vec<String>>) {
-    let taxed = lines.iter().any(|l| l.tax_rate_bp != 0);
+    let taxed = lines.iter().any(|l| l.tax_rate_ppm != 0);
     let rows = lines
         .iter()
         .map(|l| {
@@ -300,7 +307,7 @@ fn line_table(lines: &[PdfLine<'_>], currency: &str) -> (Vec<&'static str>, Vec<
                 pdf::fmt_money_exact(unit_ex_tax(l), currency),
             ];
             if taxed {
-                row.push(percent_label(l.tax_rate_bp));
+                row.push(percent_label(l.tax_rate_ppm));
             }
             row.push(pdf::fmt_money(l.net_minor, currency));
             row
@@ -364,7 +371,7 @@ pub async fn export_invoice_pdf(db: State<'_, Db>, id: i64, dest: String) -> Res
             description: &l.description,
             quantity: &l.quantity,
             unit_price_minor: l.unit_price_minor,
-            tax_rate_bp: l.tax_rate_bp,
+            tax_rate_ppm: l.tax_rate_ppm,
             tax_inclusive: l.tax_inclusive,
             net_minor: l.net_minor,
         })
@@ -555,7 +562,7 @@ pub async fn export_quote_pdf(db: State<'_, Db>, id: i64, dest: String) -> Resul
             description: &l.description,
             quantity: &l.quantity,
             unit_price_minor: l.unit_price_minor,
-            tax_rate_bp: l.tax_rate_bp,
+            tax_rate_ppm: l.tax_rate_ppm,
             tax_inclusive: l.tax_inclusive,
             net_minor: l.net_minor,
         })
@@ -674,8 +681,8 @@ mod tests {
     #[test]
     fn tax_summary_is_rendered_per_rate() {
         let raw = json!([
-            {"rate_name":"GST","rate_bp":1000,"inclusive":false,"taxable_net":10000,"tax":1000},
-            {"rate_name":"GST Free","rate_bp":0,"inclusive":false,"taxable_net":5000,"tax":0}
+            {"rate_name":"GST","rate_ppm":100000,"inclusive":false,"taxable_net":10000,"tax":1000},
+            {"rate_name":"GST Free","rate_ppm":0,"inclusive":false,"taxable_net":5000,"tax":0}
         ])
         .to_string();
         let rows = document_totals(15000, 1000, 16000, &raw, "AUD");
@@ -687,15 +694,23 @@ mod tests {
 
         // A name that already states its rate isn't repeated; a different rate in it still is.
         let named = json!([
-            {"rate_name":"VAT 20%","rate_bp":2000,"inclusive":false,"taxable_net":10000,"tax":2000},
-            {"rate_name":"VAT 120%","rate_bp":2000,"inclusive":false,"taxable_net":100,"tax":20},
-            {"rate_name":"Sales tax 8.875%","rate_bp":888,"inclusive":false,"taxable_net":0,"tax":0}
+            {"rate_name":"VAT 20%","rate_ppm":200000,"inclusive":false,"taxable_net":10000,"tax":2000},
+            {"rate_name":"VAT 120%","rate_ppm":200000,"inclusive":false,"taxable_net":100,"tax":20},
+            {"rate_name":"Sales tax","rate_ppm":88750,"inclusive":false,"taxable_net":0,"tax":0}
         ])
         .to_string();
         let rows = document_totals(10100, 2020, 12120, &named, "GBP");
         assert_eq!(rows[1][0], "VAT 20% on £100.00");
         assert_eq!(rows[2][0], "VAT 120% (20%) on £1.00");
-        assert_eq!(rows[3][0], "Sales tax 8.875% (8.88%) on £0.00");
+        assert_eq!(rows[3][0], "Sales tax (8.875%) on £0.00");
+
+        // Documents saved before rates had four decimals recorded basis points.
+        let legacy = json!([
+            {"rate_name":"GST","rate_bp":1000,"inclusive":false,"taxable_net":10000,"tax":1000}
+        ])
+        .to_string();
+        let rows = document_totals(10000, 1000, 11000, &legacy, "AUD");
+        assert_eq!(rows[1], ["GST (10%) on A$100.00", "A$10.00"]);
     }
 
     #[test]
@@ -705,7 +720,7 @@ mod tests {
                 description: "Labour",
                 quantity: "2",
                 unit_price_minor: 5000,
-                tax_rate_bp: 2000,
+                tax_rate_ppm: 200_000,
                 tax_inclusive: false,
                 net_minor: 10000,
             },
@@ -713,7 +728,7 @@ mod tests {
                 description: "Part",
                 quantity: "1",
                 unit_price_minor: 1200,
-                tax_rate_bp: 2000,
+                tax_rate_ppm: 200_000,
                 tax_inclusive: true,
                 net_minor: 1000,
             },
@@ -725,7 +740,7 @@ mod tests {
         assert_eq!(rows[1], ["Part", "1", "£10.00", "20%", "£10.00"]);
 
         let untaxed = [PdfLine {
-            tax_rate_bp: 0,
+            tax_rate_ppm: 0,
             ..lines[0]
         }];
         assert_eq!(line_table(&untaxed, "GBP").0.len(), 4);
@@ -733,33 +748,33 @@ mod tests {
 
     #[test]
     fn rates_and_unit_prices_are_formatted_exactly() {
-        assert_eq!(percent_label(2000), "20%");
-        assert_eq!(percent_label(1250), "12.5%");
-        assert_eq!(percent_label(888), "8.88%");
+        assert_eq!(percent_label(200_000), "20%");
+        assert_eq!(percent_label(125_000), "12.5%");
+        assert_eq!(percent_label(88_750), "8.875%");
         assert_eq!(percent_label(0), "0%");
 
-        let line = |unit_price_minor, quantity, tax_rate_bp, tax_inclusive, net_minor| PdfLine {
+        let line = |unit_price_minor, quantity, tax_rate_ppm, tax_inclusive, net_minor| PdfLine {
             description: "Line",
             quantity,
             unit_price_minor,
-            tax_rate_bp,
+            tax_rate_ppm,
             tax_inclusive,
             net_minor,
         };
         assert_eq!(
-            unit_ex_tax(&line(11500, "1", 1500, true, 10000)),
+            unit_ex_tax(&line(11500, "1", 150_000, true, 10000)),
             Decimal::from(10000)
         );
         assert_eq!(
-            unit_ex_tax(&line(-11500, "1", 1500, true, -10000)),
+            unit_ex_tax(&line(-11500, "1", 150_000, true, -10000)),
             Decimal::from(-10000)
         );
         assert_eq!(
-            unit_ex_tax(&line(999, "3", 2000, false, 2997)),
+            unit_ex_tax(&line(999, "3", 200_000, false, 2997)),
             Decimal::from(999)
         );
         // $10.00 incl. 15% × 3 is $26.09 before tax: $8.70 × 3 would print as $26.10.
-        let three = line(1000, "3", 1500, true, 2609);
+        let three = line(1000, "3", 150_000, true, 2609);
         assert_eq!(unit_ex_tax(&three), Decimal::new(8697, 1));
         let (_, rows) = line_table(&[three], "AUD");
         assert_eq!(rows[0], ["Line", "3", "A$8.697", "15%", "A$26.09"]);
@@ -775,9 +790,9 @@ mod tests {
             value.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
         };
         for price in [1, 99, 1000, 1999, 12_345, -2_500] {
-            for bp in [500, 888, 1000, 1500, 2000] {
+            for ppm in [50_000, 88_750, 100_000, 150_000, 200_000] {
                 for quantity in (1..100).map(Decimal::from).chain([Decimal::new(25, 1)]) {
-                    let rate = TaxRate::new("R", bp, true);
+                    let rate = TaxRate::new("R", ppm, true);
                     let doc = DocumentLine::new("x", quantity, Money::from_minor(price), rate);
                     let net = line_tax(doc.line_amount(), &doc.tax_rate).net.minor();
                     let qty = quantity.to_string();
@@ -785,16 +800,19 @@ mod tests {
                         description: "x",
                         quantity: &qty,
                         unit_price_minor: price,
-                        tax_rate_bp: bp,
+                        tax_rate_ppm: ppm,
                         tax_inclusive: true,
                         net_minor: net,
                     });
                     assert_eq!(
                         round(unit * quantity),
                         Decimal::from(net),
-                        "{price} × {qty} at {bp} bp incl. shows {unit}"
+                        "{price} × {qty} at {ppm} ppm incl. shows {unit}"
                     );
-                    assert!(unit.scale() <= 2, "{price} × {qty} at {bp} bp needs {unit}");
+                    assert!(
+                        unit.scale() <= 2,
+                        "{price} × {qty} at {ppm} ppm needs {unit}"
+                    );
                 }
             }
         }

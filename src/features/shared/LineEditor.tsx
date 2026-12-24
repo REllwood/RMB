@@ -16,20 +16,20 @@ import {
 import {
   emptyLine,
   hasLineIssues,
+  itemTax,
   lineAmount,
   lineIssueMessages,
-  NO_TAX,
   taxKey,
   taxLabel,
   taxOptions,
-  toChoice,
   type EditLine,
   type LineIssue,
 } from "@/features/shared/lines";
 
 /**
  * Line-item editor with a catalog picker. Choosing an item links the line (`item_id` — which is
- * what makes tracked stock decrement at issue) and applies the item's default price + tax;
+ * what makes tracked stock decrement at issue) and applies the item's default price + tax (the
+ * business's default tax if the item has none);
  * description and price stay editable per line. "Custom" lines are free-typed.
  */
 export function LineEditor({
@@ -65,12 +65,11 @@ export function LineEditor({
     }
     const it = items.find((x) => x.id === Number(value));
     if (!it) return;
-    const tax = taxes.find((t) => t.id === it.default_tax_rate_id);
     patch(i, {
       item_id: it.id,
       description: it.name,
       price: minorToInput(it.default_price_minor),
-      tax: tax ? toChoice(tax) : NO_TAX,
+      tax: itemTax(it, taxes, defaultTaxRateId),
     });
   }
 

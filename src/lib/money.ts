@@ -105,13 +105,22 @@ export function parseWholeNumber(
   return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
 }
 
-/** Parse a percentage ("20", "12.5", "12,5") into basis points (2000, 1250), 0–1,000%. */
-export function parsePercentToBp(input: string, locale?: string): number | null {
-  const decimal = parseDecimal(input, 2, locale);
+/** Tax rates are whole parts per million (1% = 10,000), so 8.875% is exactly 88,750. */
+export const PPM_PER_PERCENT = 10_000;
+const MAX_RATE_PPM = 1_000 * PPM_PER_PERCENT;
+
+/** Parse a percentage ("20", "8.875", "12,5") into parts per million, 0–1,000%. */
+export function parsePercentToPpm(input: string, locale?: string): number | null {
+  const decimal = parseDecimal(input, 4, locale);
   if (decimal === null || decimal.startsWith("-")) return null;
   const { units, scale } = scaled(decimal);
-  const bp = Number(units * 10n ** BigInt(2 - scale));
-  return bp <= 100_000 ? bp : null;
+  const ppm = Number(units * 10n ** BigInt(4 - scale));
+  return ppm <= MAX_RATE_PPM ? ppm : null;
+}
+
+/** Parts per million as a plain percentage: 88,750 → "8.875", 200,000 → "20". */
+export function ppmToPercent(ppm: number): string {
+  return String(ppm / PPM_PER_PERCENT);
 }
 
 /** Render integer minor units as a plain major-unit string for an editable input (e.g. "12.50"). */
@@ -146,16 +155,17 @@ export function labourAmountMinor(rateMinor: number, minutes: number): number {
 /** Net / tax / gross for one line amount — the same per-line rule the backend stores. */
 export function lineTaxMinor(
   amountMinor: number,
-  rateBp: number,
+  ratePpm: number,
   inclusive: boolean,
 ): { net: number; tax: number; gross: number } {
   const amount = BigInt(amountMinor);
-  const bp = BigInt(rateBp);
+  const ppm = BigInt(ratePpm);
+  const one = BigInt(100 * PPM_PER_PERCENT);
   if (inclusive) {
-    const net = divideRounded(amount * 10_000n, 10_000n + bp);
+    const net = divideRounded(amount * one, one + ppm);
     return { net: Number(net), tax: Number(amount - net), gross: amountMinor };
   }
-  const tax = divideRounded(amount * bp, 10_000n);
+  const tax = divideRounded(amount * ppm, one);
   return { net: amountMinor, tax: Number(tax), gross: Number(amount + tax) };
 }
 

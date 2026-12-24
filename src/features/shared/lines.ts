@@ -1,10 +1,17 @@
 import type { Item, LineInput, TaxRate } from "@/lib/types";
-import { lineAmountMinor, lineTaxMinor, minorToInput, parseDecimal, parseMoney } from "@/lib/money";
+import {
+  lineAmountMinor,
+  lineTaxMinor,
+  minorToInput,
+  parseDecimal,
+  parseMoney,
+  ppmToPercent,
+} from "@/lib/money";
 
 /** Tax applied to a line — carried by value so archived/legacy rates survive editing. */
-export type TaxChoice = { name: string; bp: number; inclusive: boolean };
+export type TaxChoice = { name: string; ppm: number; inclusive: boolean };
 
-export const NO_TAX: TaxChoice = { name: "No Tax", bp: 0, inclusive: false };
+export const NO_TAX: TaxChoice = { name: "No Tax", ppm: 0, inclusive: false };
 
 /** One editable document line. `item_id` links the line to the catalog (stock, defaults). */
 export type EditLine = {
@@ -33,17 +40,17 @@ export function hasLineIssues(issues: LineIssue[]): boolean {
   return issues.some((issue) => lineIssueMessages(issue).length > 0);
 }
 
-export const taxKey = (t: TaxChoice) => `${t.name}|${t.bp}|${t.inclusive ? 1 : 0}`;
+export const taxKey = (t: TaxChoice) => `${t.name}|${t.ppm}|${t.inclusive ? 1 : 0}`;
 
 /** "VAT 20% (20%)" is noisy, so the rate is only appended when the name doesn't already say it. */
 export function taxLabel(t: TaxChoice): string {
-  const percent = `${Number((t.bp / 100).toFixed(2))}%`;
+  const percent = `${ppmToPercent(t.ppm)}%`;
   const detail = t.inclusive ? `${percent}, incl.` : percent;
   return t.name.includes(percent) && !t.inclusive ? t.name : `${t.name} (${detail})`;
 }
 
 export function toChoice(t: TaxRate): TaxChoice {
-  return { name: t.name, bp: t.rate_bp, inclusive: t.inclusive };
+  return { name: t.name, ppm: t.rate_ppm, inclusive: t.inclusive };
 }
 
 /**
@@ -52,8 +59,23 @@ export function toChoice(t: TaxRate): TaxChoice {
  */
 export function defaultTax(taxes: TaxRate[], defaultTaxRateId?: number | null): TaxChoice {
   const active = taxes.filter((t) => !t.archived);
-  const chosen = active.find((t) => t.id === defaultTaxRateId) ?? active.find((t) => t.rate_bp > 0);
+  const chosen =
+    active.find((t) => t.id === defaultTaxRateId) ?? active.find((t) => t.rate_ppm > 0);
   return chosen ? toChoice(chosen) : NO_TAX;
+}
+
+/**
+ * The tax a catalogue item brings to a line: its own rate, otherwise the business's default. An item
+ * without a rate must never drop the tax a line would have had — charging none is a choice, made by
+ * giving the item a 0% rate.
+ */
+export function itemTax(
+  item: Pick<Item, "default_tax_rate_id">,
+  taxes: TaxRate[],
+  defaultTaxRateId?: number | null,
+): TaxChoice {
+  const own = taxes.find((t) => t.id === item.default_tax_rate_id && !t.archived);
+  return own ? toChoice(own) : defaultTax(taxes, defaultTaxRateId);
 }
 
 /** The tax options for a line: No Tax, the active rates, and the line's own rate if it's retired. */
@@ -85,7 +107,7 @@ export function fromRows(
     quantity: string;
     unit_price_minor: number;
     tax_rate_name: string;
-    tax_rate_bp: number;
+    tax_rate_ppm: number;
     tax_inclusive: boolean;
   }>,
 ): EditLine[] {
@@ -94,7 +116,7 @@ export function fromRows(
     description: r.description,
     quantity: r.quantity,
     price: minorToInput(r.unit_price_minor),
-    tax: { name: r.tax_rate_name, bp: r.tax_rate_bp, inclusive: r.tax_inclusive },
+    tax: { name: r.tax_rate_name, ppm: r.tax_rate_ppm, inclusive: r.tax_inclusive },
   }));
 }
 
@@ -126,7 +148,7 @@ export function lineAmount(line: EditLine): number {
 export function previewTotals(lines: EditLine[]): { subtotal: number; tax: number; total: number } {
   return lines.reduce(
     (sum, line) => {
-      const split = lineTaxMinor(lineAmount(line), line.tax.bp, line.tax.inclusive);
+      const split = lineTaxMinor(lineAmount(line), line.tax.ppm, line.tax.inclusive);
       return {
         subtotal: sum.subtotal + split.net,
         tax: sum.tax + split.tax,
@@ -186,7 +208,7 @@ export function toLineInputs(lines: EditLine[]): LineInput[] {
       quantity,
       unit_price_minor: unitPrice,
       tax_rate_name: l.tax.name,
-      tax_rate_bp: l.tax.bp,
+      tax_rate_ppm: l.tax.ppm,
       tax_inclusive: l.tax.inclusive,
     };
   });

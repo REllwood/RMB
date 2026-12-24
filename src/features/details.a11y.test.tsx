@@ -37,7 +37,13 @@ const settings: Settings = {
   currency_locked: true,
 };
 
-const vat: TaxRate = { id: 1, name: "VAT 20%", rate_bp: 2000, inclusive: false, archived: false };
+const vat: TaxRate = {
+  id: 1,
+  name: "VAT 20%",
+  rate_ppm: 200000,
+  inclusive: false,
+  archived: false,
+};
 
 const customer: Customer = {
   id: 1,
@@ -70,7 +76,7 @@ const line = {
   quantity: "1",
   unit_price_minor: 1000,
   tax_rate_name: "VAT 20%",
-  tax_rate_bp: 2000,
+  tax_rate_ppm: 200000,
   tax_inclusive: false,
   net_minor: 1000,
   tax_minor: 200,
@@ -148,7 +154,7 @@ const job: JobDetail = {
       rate_minor: 5000,
       description: "First fix",
       tax_rate_name: "VAT 20%",
-      tax_rate_bp: 2000,
+      tax_rate_ppm: 200000,
       tax_inclusive: false,
       invoiced: false,
     },
@@ -161,7 +167,7 @@ const job: JobDetail = {
       quantity: "2",
       unit_price_minor: 1000,
       tax_rate_name: "VAT 20%",
-      tax_rate_bp: 2000,
+      tax_rate_ppm: 200000,
       tax_inclusive: false,
       invoiced: false,
     },
@@ -219,7 +225,7 @@ beforeEach(() => {
   ipc.getSettings.mockResolvedValue(settings);
   ipc.listTaxRates.mockResolvedValue([vat]);
   ipc.listArchivedTaxRates.mockResolvedValue([
-    { id: 2, name: "Old rate", rate_bp: 1750, inclusive: false, archived: true },
+    { id: 2, name: "Old rate", rate_ppm: 175000, inclusive: false, archived: true },
   ]);
   ipc.listCustomers.mockResolvedValue([customer]);
   ipc.getCustomer.mockResolvedValue(customer);

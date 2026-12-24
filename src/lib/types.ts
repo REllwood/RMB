@@ -24,10 +24,17 @@ export interface Settings {
   currency_locked: boolean;
 }
 
+/** Settings a country preset may have changed (the first one also sets the currency). */
+export interface PresetOutcome {
+  currency: string;
+  tax_label: string;
+  currency_changed: boolean;
+}
+
 export interface TaxRate {
   id: number;
   name: string;
-  rate_bp: number;
+  rate_ppm: number;
   inclusive: boolean;
   archived: boolean;
 }
@@ -92,7 +99,7 @@ export interface LineInput {
   quantity: string; // exact decimal as string
   unit_price_minor: number;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
 }
 
@@ -125,7 +132,7 @@ export interface InvoiceLineRow {
   quantity: string;
   unit_price_minor: number;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
   net_minor: number;
   tax_minor: number;
@@ -219,7 +226,7 @@ export interface TimeEntry {
   rate_minor: number;
   description: string;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
   invoiced: boolean;
 }
@@ -230,7 +237,7 @@ export interface TimeEntryInput {
   rate_minor: number;
   description: string;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
 }
 
@@ -241,7 +248,7 @@ export interface JobMaterial {
   quantity: string;
   unit_price_minor: number;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
   invoiced: boolean;
 }
@@ -252,7 +259,7 @@ export interface JobMaterialInput {
   quantity: string;
   unit_price_minor: number;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
 }
 
@@ -321,7 +328,7 @@ export interface RecurringLineRow {
   quantity: string;
   unit_price_minor: number;
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   tax_inclusive: boolean;
 }
 
@@ -341,7 +348,7 @@ export interface RecurringInput {
 
 export interface TaxSummaryRow {
   tax_rate_name: string;
-  tax_rate_bp: number;
+  tax_rate_ppm: number;
   net_minor: number;
   tax_minor: number;
   gross_minor: number;

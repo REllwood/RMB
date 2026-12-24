@@ -34,7 +34,7 @@ describe("document line validation", () => {
   it("normalises decimal commas and rejects non-positive or excessive quantities", () => {
     expect(normaliseQuantity(" 1,5 ")).toBe("1.5");
     expect(normaliseQuantity("0")).toBeNull();
-    expect(normaliseQuantity("1000000001")).toBeNull();
+    expect(normaliseQuantity("100_0000001")).toBeNull();
     expect(normaliseQuantity("one")).toBeNull();
   });
 
@@ -68,7 +68,7 @@ describe("document line validation", () => {
         quantity: "2.5",
         unit_price_minor: 1995,
         tax_rate_name: "No Tax",
-        tax_rate_bp: 0,
+        tax_rate_ppm: 0,
         tax_inclusive: false,
       },
     ]);
@@ -83,10 +83,10 @@ describe("document line validation", () => {
 });
 
 const ukRates: TaxRate[] = [
-  { id: 1, name: "No Tax", rate_bp: 0, inclusive: false, archived: false },
-  { id: 2, name: "VAT 0%", rate_bp: 0, inclusive: false, archived: false },
-  { id: 3, name: "VAT 20%", rate_bp: 2000, inclusive: false, archived: false },
-  { id: 4, name: "VAT 5%", rate_bp: 500, inclusive: false, archived: false },
+  { id: 1, name: "No Tax", rate_ppm: 0, inclusive: false, archived: false },
+  { id: 2, name: "VAT 0%", rate_ppm: 0, inclusive: false, archived: false },
+  { id: 3, name: "VAT 20%", rate_ppm: 200_000, inclusive: false, archived: false },
+  { id: 4, name: "VAT 5%", rate_ppm: 50000, inclusive: false, archived: false },
 ];
 
 describe("tax choices", () => {
@@ -99,13 +99,13 @@ describe("tax choices", () => {
   it("lists No Tax once and keeps a retired rate that a line still uses", () => {
     const names = taxOptions(ukRates).map((o) => o.name);
     expect(names.filter((n) => n === "No Tax")).toHaveLength(1);
-    const retired = { name: "VAT 17.5%", bp: 1750, inclusive: false };
+    const retired = { name: "VAT 17.5%", ppm: 175_000, inclusive: false };
     expect(taxOptions(ukRates, retired)[0]).toEqual(retired);
   });
 
   it("labels rates with their percentage", () => {
-    expect(taxLabel({ name: "VAT 20%", bp: 2000, inclusive: false })).toBe("VAT 20%");
-    expect(taxLabel({ name: "GST", bp: 1000, inclusive: true })).toBe("GST (10%, incl.)");
+    expect(taxLabel({ name: "VAT 20%", ppm: 200_000, inclusive: false })).toBe("VAT 20%");
+    expect(taxLabel({ name: "GST", ppm: 100_000, inclusive: true })).toBe("GST (10%, incl.)");
   });
 });
 
@@ -119,8 +119,8 @@ describe("document previews", () => {
 
   it("previews subtotal, tax and total with inclusive and exclusive lines", () => {
     const totals = previewTotals([
-      line({ price: "100.00", tax: { name: "VAT 20%", bp: 2000, inclusive: false } }),
-      line({ price: "120.00", tax: { name: "VAT 20%", bp: 2000, inclusive: true } }),
+      line({ price: "100.00", tax: { name: "VAT 20%", ppm: 200_000, inclusive: false } }),
+      line({ price: "120.00", tax: { name: "VAT 20%", ppm: 200_000, inclusive: true } }),
     ]);
     expect(totals).toEqual({ subtotal: 20_000, tax: 4_000, total: 24_000 });
   });

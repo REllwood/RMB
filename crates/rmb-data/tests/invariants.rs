@@ -34,9 +34,9 @@ impl Lcg {
 
 const RATES: [(&str, i64, bool); 4] = [
     ("No Tax", 0, false),
-    ("VAT 20%", 2_000, false),
-    ("GST 10% incl.", 1_000, true),
-    ("Sales tax 8.875%", 888, false),
+    ("VAT 20%", 200_000, false),
+    ("GST 10% incl.", 100_000, true),
+    ("Sales tax 8.875%", 88_750, false),
 ];
 
 async fn ids(db: &Db, sql: &'static str) -> Result<Vec<i64>, DataError> {
@@ -44,7 +44,8 @@ async fn ids(db: &Db, sql: &'static str) -> Result<Vec<i64>, DataError> {
 }
 
 async fn random_line(db: &Db, rng: &mut Lcg) -> Result<invoices::LineInput, DataError> {
-    let (tax_rate_name, tax_rate_bp, tax_inclusive) = RATES[rng.below(RATES.len() as u64) as usize];
+    let (tax_rate_name, tax_rate_ppm, tax_inclusive) =
+        RATES[rng.below(RATES.len() as u64) as usize];
     let products = ids(
         db,
         "SELECT id FROM item WHERE deleted_at IS NULL AND tracked = 1",
@@ -71,7 +72,7 @@ async fn random_line(db: &Db, rng: &mut Lcg) -> Result<invoices::LineInput, Data
         quantity,
         unit_price_minor,
         tax_rate_name: tax_rate_name.into(),
-        tax_rate_bp,
+        tax_rate_ppm,
         tax_inclusive,
     })
 }

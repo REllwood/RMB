@@ -5,18 +5,18 @@
 use rmb_data::db::Db;
 use rmb_data::repos::{customers, invoices, items, jobs, payments, quotes, settings};
 
-fn line(item_id: Option<i64>, desc: &str, qty: &str, price: i64, bp: i64) -> invoices::LineInput {
+fn line(item_id: Option<i64>, desc: &str, qty: &str, price: i64, ppm: i64) -> invoices::LineInput {
     invoices::LineInput {
         item_id,
         description: desc.into(),
         quantity: qty.into(),
         unit_price_minor: price,
-        tax_rate_name: if bp > 0 {
+        tax_rate_name: if ppm > 0 {
             "GST 10%".into()
         } else {
             "No Tax".into()
         },
-        tax_rate_bp: bp,
+        tax_rate_ppm: ppm,
         tax_inclusive: false,
     }
 }
@@ -64,8 +64,8 @@ async fn full_business_story(pool: Db) -> Result<(), rmb_data::error::DataError>
         &pool,
         jane,
         &[
-            line(Some(turf), "Premium Turf Roll", "4", 2500, 1000),
-            line(None, "Delivery", "1", 1500, 1000),
+            line(Some(turf), "Premium Turf Roll", "4", 2500, 100_000),
+            line(None, "Delivery", "1", 1500, 100_000),
         ],
         Some("2026-07-01"),
         "Front lawn returf",
@@ -83,8 +83,8 @@ async fn full_business_story(pool: Db) -> Result<(), rmb_data::error::DataError>
         quote,
         jane,
         &[
-            line(Some(turf), "Premium Turf Roll", "4", 2500, 1000),
-            line(None, "Delivery", "1", 2000, 1000), // delivery went up
+            line(Some(turf), "Premium Turf Roll", "4", 2500, 100_000),
+            line(None, "Delivery", "1", 2000, 100_000), // delivery went up
         ],
         Some("2026-07-01"),
         "Front lawn returf",
@@ -128,7 +128,7 @@ async fn full_business_story(pool: Db) -> Result<(), rmb_data::error::DataError>
             rate_minor: 8000,
             description: "lay turf".into(),
             tax_rate_name: "GST 10%".into(),
-            tax_rate_bp: 1000,
+            tax_rate_ppm: 100_000,
             tax_inclusive: false,
         },
     )
@@ -231,7 +231,7 @@ async fn full_business_story(pool: Db) -> Result<(), rmb_data::error::DataError>
     let next = invoices::create_draft(
         &pool,
         jane,
-        &[line(None, "Tidy-up", "1", 3000, 1000)],
+        &[line(None, "Tidy-up", "1", 3000, 100_000)],
         None,
         "",
     )

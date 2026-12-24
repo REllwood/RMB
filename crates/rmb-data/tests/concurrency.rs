@@ -81,7 +81,7 @@ fn line(description: &str, price: i64) -> invoices::LineInput {
         quantity: "1".into(),
         unit_price_minor: price,
         tax_rate_name: "No Tax".into(),
-        tax_rate_bp: 0,
+        tax_rate_ppm: 0,
         tax_inclusive: false,
     }
 }
@@ -226,7 +226,7 @@ fn time_entry(description: &str) -> jobs::TimeEntryInput {
         rate_minor: 5_000,
         description: description.into(),
         tax_rate_name: "No Tax".into(),
-        tax_rate_bp: 0,
+        tax_rate_ppm: 0,
         tax_inclusive: false,
     }
 }

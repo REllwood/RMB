@@ -278,7 +278,7 @@ mod tests {
                 quantity: "1".into(),
                 unit_price_minor: total_each,
                 tax_rate_name: "No Tax".into(),
-                tax_rate_bp: 0,
+                tax_rate_ppm: 0,
                 tax_inclusive: false,
             }],
             None,
