@@ -46,7 +46,9 @@ one part of this. RMB is an attempt to cover the whole loop in a single app you 
   Unpaid invoices print how to pay you, with the invoice number as the reference.
 - **Dashboard** — money owed, overdue count, invoice counts, low stock, and recent activity.
 - **Backup & restore** — your data is a single SQLite file. RMB backs it up automatically on every
-  launch (the latest 7, plus one a day for a month), before every upgrade and before every restore.
+  launch and every day it stays open (the latest 7, plus one a day for a month), before every upgrade
+  and before every restore. Choose a second folder, on another drive or one that syncs, and every
+  automatic backup is copied there too.
   Manual backups go wherever you choose, and a restore is validated and upgraded before it replaces
   anything.
 

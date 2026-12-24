@@ -61,7 +61,11 @@ vi.mock("@/lib/ipc", () => ({
     listArchivedTaxRates: async () => [
       { id: 2, name: "Old rate", rate_ppm: 175000, inclusive: false, archived: true },
     ],
-    backupFolder: async () => "/data/backups",
+    backupInfo: async () => ({
+      automatic_folder: "/data/backups",
+      second_folder: null,
+      second_copied_at: null,
+    }),
     listInvoices: async () => ({
       total: 1,
       owed_minor: 1200,

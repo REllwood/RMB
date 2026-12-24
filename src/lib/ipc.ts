@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  BackupInfo,
   Customer,
   CustomerHistory,
   CustomerInput,
@@ -48,7 +49,9 @@ export const ipc = {
   logUiError: (message: string) => invoke<void>("log_ui_error", { message }),
   backupDatabase: (dest: string) => invoke<void>("backup_database", { dest }),
   restoreDatabase: (src: string) => invoke<void>("restore_database", { src }),
-  backupFolder: () => invoke<string>("backup_folder"),
+  backupInfo: () => invoke<BackupInfo>("backup_info"),
+  setSecondBackupFolder: (folder: string | null) =>
+    invoke<void>("set_second_backup_folder", { folder }),
 
   // settings + tax
   getSettings: () => invoke<Settings>("get_settings"),

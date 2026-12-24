@@ -20,13 +20,29 @@ import type {
  * voiding. The repositories have their own tests; these cover the step before them.
  */
 
-const settings = {
+const settings: Settings = {
   business_name: "Probe Plumbing",
+  address: "",
+  email: "",
+  phone: "",
+  logo_path: null,
   currency: "AUD",
+  tax_label: "ABN",
+  tax_number: "",
+  prices_tax_inclusive: false,
+  invoice_prefix: "INV-",
+  invoice_next_seq: 1,
+  quote_prefix: "Q-",
+  quote_next_seq: 1,
+  number_pad: 4,
   default_tax_rate_id: 2,
   default_due_days: null,
+  payment_details: "",
+  paper_size: "auto",
+  financial_year_start: 1,
+  tax_basis: "accrual",
   currency_locked: false,
-} as Settings;
+};
 const gstFree: TaxRate = {
   id: 1,
   name: "GST Free",
@@ -109,7 +125,9 @@ const ipc = vi.hoisted(() => {
     get: (target, name: string) => (target[name] ??= vi.fn(async () => undefined)),
   });
 });
+const filePicker = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@/lib/ipc", () => ({ ipc }));
+vi.mock("@tauri-apps/plugin-dialog", () => filePicker);
 
 import { Layout } from "@/app/Layout";
 import { InvoicesPage } from "@/features/invoices/InvoicesPage";
@@ -462,6 +480,42 @@ describe("issuing, paying and voiding", () => {
   });
 });
 
+describe("second backup folder", () => {
+  const setUp = (second_folder: string | null) => {
+    ipc.getSettings.mockResolvedValue(settings);
+    ipc.listTaxRates.mockResolvedValue([]);
+    ipc.listArchivedTaxRates.mockResolvedValue([]);
+    ipc.backupInfo.mockResolvedValue({
+      automatic_folder: "/data/backups",
+      second_folder,
+      second_copied_at: second_folder && "2026-12-24 01:02:03",
+    });
+    return renderPage(<SettingsPage />);
+  };
+
+  it("explains the risk, and copies to the folder chosen", async () => {
+    const user = setUp(null);
+    expect(await screen.findByText(/on the same disk as your data/)).toBeInTheDocument();
+    const choose = screen.getByRole("button", { name: "Choose a second folder…" });
+
+    filePicker.open.mockResolvedValueOnce(null); // cancelled
+    await user.click(choose);
+    expect(ipc.setSecondBackupFolder).not.toHaveBeenCalled();
+
+    filePicker.open.mockResolvedValueOnce("/media/usb");
+    await user.click(choose);
+    expect(ipc.setSecondBackupFolder).toHaveBeenCalledExactlyOnceWith("/media/usb");
+  });
+
+  it("shows when a copy was last made, and can stop making them", async () => {
+    const user = setUp("/media/usb");
+    expect(await screen.findByText("/media/usb")).toBeInTheDocument();
+    expect(screen.getByText(/last copied 2026-12-/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stop second copies" }));
+    expect(ipc.setSecondBackupFolder).toHaveBeenCalledExactlyOnceWith(null);
+  });
+});
+
 describe("tax report", () => {
   it("opens on the business's own basis and can show the other", async () => {
     ipc.getSettings.mockResolvedValue({ ...settings, tax_basis: "cash", financial_year_start: 7 });
@@ -482,25 +536,7 @@ describe("tax report", () => {
 
 describe("business setup", () => {
   it("saves payment details and carries numbering on from another system", async () => {
-    ipc.getSettings.mockResolvedValue({
-      ...settings,
-      address: "",
-      email: "",
-      phone: "",
-      logo_path: null,
-      tax_label: "ABN",
-      tax_number: "",
-      prices_tax_inclusive: false,
-      invoice_prefix: "INV-",
-      invoice_next_seq: 1,
-      quote_prefix: "Q-",
-      quote_next_seq: 1,
-      number_pad: 4,
-      payment_details: "",
-      paper_size: "auto",
-      financial_year_start: 1,
-      tax_basis: "accrual",
-    });
+    ipc.getSettings.mockResolvedValue(settings);
     ipc.listTaxRates.mockResolvedValue([]);
     ipc.listArchivedTaxRates.mockResolvedValue([]);
     const user = renderPage(<SettingsPage />);

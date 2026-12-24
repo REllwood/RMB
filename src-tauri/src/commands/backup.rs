@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 
 use rmb_data::backup as db_backup;
 use rmb_data::db::{self, Db};
+use rmb_data::repos::meta;
+use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::error::AppError;
 use crate::logging;
+use crate::startup::{self, SECOND_COPIED_AT, SECOND_FOLDER};
 
 /// Written before a restore restarts the app and shown (then removed) at the next launch.
 pub const RESTORE_OUTCOME_FILE: &str = "restore-outcome.txt";
@@ -46,13 +49,40 @@ pub fn ensure_extension(path: &str, allowed: &[&str]) -> Result<(), AppError> {
     }
 }
 
-/// The folder holding automatic and pre-upgrade backups, for display and the restore picker.
+/// Where automatic backups go.
+#[derive(Debug, Serialize)]
+pub struct BackupInfo {
+    /// The folder on this computer holding automatic and pre-upgrade backups.
+    automatic_folder: String,
+    /// The folder chosen for second copies, if any.
+    second_folder: Option<String>,
+    /// When a second copy was last made (UTC), if ever.
+    second_copied_at: Option<String>,
+}
+
 #[tauri::command]
-pub fn backup_folder(app: AppHandle) -> Result<String, AppError> {
-    Ok(data_dir(&app)?
-        .join("backups")
-        .to_string_lossy()
-        .into_owned())
+pub async fn backup_info(app: AppHandle, db: State<'_, Db>) -> Result<BackupInfo, AppError> {
+    let folder = data_dir(&app)?.join("backups");
+    Ok(BackupInfo {
+        automatic_folder: folder.to_string_lossy().into_owned(),
+        second_folder: meta::get(&db, SECOND_FOLDER)
+            .await?
+            .filter(|folder| !folder.is_empty()),
+        second_copied_at: meta::get(&db, SECOND_COPIED_AT).await?,
+    })
+}
+
+/// Choose the folder that every automatic backup is also copied to, or `None` for no second copy.
+#[tauri::command]
+pub async fn set_second_backup_folder(
+    app: AppHandle,
+    db: State<'_, Db>,
+    folder: Option<String>,
+) -> Result<(), AppError> {
+    let data_dir = data_dir(&app)?;
+    startup::choose_second_folder(&db, &data_dir, folder.map(PathBuf::from))
+        .await
+        .map_err(AppError::Message)
 }
 
 /// Write a consistent backup of the database to `dest`, replacing a file the user chose to
