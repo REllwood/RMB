@@ -31,7 +31,7 @@ typst-pdf = "=0.15.1"
 typst-as-lib = "=0.16.0"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 # Finding an installed font for characters the embedded ones can't draw.
-fontdb = "0.23"
+fontdb = "0.24"
 skrifa = "0.42"
 
 [dev-dependencies]
