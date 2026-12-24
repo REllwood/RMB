@@ -8,7 +8,7 @@ import prettier from "eslint-config-prettier";
 export default tseslint.config(
   { ignores: ["coverage", "dist", "src-tauri", "target", "node_modules"] },
   {
-    files: ["src/**/*.{ts,tsx}"],
+    files: ["src/**/*.{ts,tsx}", "test/**/*.ts"],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: {
       ecmaVersion: 2022,

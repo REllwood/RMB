@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so a new security advisory or a broken toolchain shows up here first, rather than
+  # blocking whichever unrelated change comes next.
+  schedule:
+    - cron: "17 20 * * 0"
 
 permissions:
   contents: read
@@ -16,7 +20,14 @@ concurrency:
 # Actions are pinned to commit SHAs (the tag each one tracks is noted alongside).
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    # Windows and macOS are what people install; Linux is the quickest to run.
+    # The Mac is an Intel one: GitHub cancels a job when it has no Apple silicon machine free, which
+    # is often. Packaging (native-smoke.yml) builds for both.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -28,11 +39,13 @@ jobs:
       - uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       # The desktop crate (commands, PDFs, backup/restore) links WebKitGTK on Linux.
       - name: Install Tauri system libraries
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - run: cargo fmt --all --check
+        if: runner.os == 'Linux'
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --all-targets
 

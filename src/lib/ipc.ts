@@ -70,7 +70,6 @@ export const ipc = {
 
   // catalog + stock
   listItems: (search?: string) => invoke<Item[]>("list_items", { search }),
-  getItem: (id: number) => invoke<Item | null>("get_item", { id }),
   createItem: (input: ItemInput) => invoke<number>("create_item", { input }),
   updateItem: (id: number, input: ItemInput) => invoke<void>("update_item", { id, input }),
   deleteItem: (id: number) => invoke<void>("delete_item", { id }),
