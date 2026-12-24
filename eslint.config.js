@@ -25,6 +25,12 @@ export default tseslint.config(
     },
   },
   {
+    // Node scripts, some of which pass code to run in the app's own window.
+    files: ["scripts/**/*.mjs", "test/**/*.mjs"],
+    extends: [js.configs.recommended],
+    languageOptions: { ecmaVersion: 2022, globals: globals.node },
+  },
+  {
     // shadcn/ui components legitimately co-export variant helpers (e.g. buttonVariants).
     files: ["src/components/ui/**/*.{ts,tsx}"],
     rules: { "react-refresh/only-export-components": "off" },

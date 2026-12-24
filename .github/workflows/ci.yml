@@ -63,6 +63,38 @@ jobs:
       # Versions, IPC surface, types, lint, formatting, tests and the production build.
       - run: npm run check
 
+  # The whole app, window and backend together, built the way it ships.
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: 1.96.0
+      - uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - name: Install Tauri system libraries and WebDriver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            webkit2gtk-driver xvfb dbus
+      - run: npm ci
+      - run: npm run tauri build -- --debug --no-bundle
+      - run: xvfb-run -a dbus-run-session -- npm run test:app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: app-smoke-failure
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   audit:
     runs-on: ubuntu-latest
     steps:
