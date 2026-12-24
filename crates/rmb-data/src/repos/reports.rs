@@ -1,11 +1,15 @@
 //! Reporting aggregates. Revenue reports are **accrual basis**: an invoice counts in the period
 //! it was issued, and if it is later voided the reversal is reported in the period of the void
 //! (like a credit note), so a period that has already been reported never changes afterwards.
+//! Tax can also be reported on a **cash basis**, where each payment counts when it was received.
 //! Drafts never count. Cash figures (payments received, the payments export) go by payment date.
 //! Optional date bounds are inclusive `YYYY-MM-DD`; `None` means unbounded (COALESCE sentinels
 //! keep the SQL static for sqlx's safety check).
 
-use serde::Serialize;
+use std::collections::BTreeMap;
+
+use rmb_domain::{paid_shares, Money};
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use crate::db::Db;
@@ -78,13 +82,124 @@ macro_rules! signed_invoices {
     };
 }
 
-/// Tax per rate (the BAS / VAT-return view), from line-level snapshots, net of voids.
+/// When tax counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaxBasis {
+    /// In the period an invoice is issued.
+    Accrual,
+    /// In the period each payment is received.
+    Cash,
+}
+
+/// Tax per rate (the BAS / VAT-return view), from line-level snapshots.
 pub async fn tax_summary(
     db: &Db,
+    basis: TaxBasis,
     from: Option<&str>,
     to: Option<&str>,
 ) -> Result<Vec<TaxSummaryRow>, DataError> {
     validate_range(from, to)?;
+    match basis {
+        TaxBasis::Accrual => tax_when_issued(db, from, to).await,
+        TaxBasis::Cash => tax_when_paid(db, from, to).await,
+    }
+}
+
+/// `WHERE` for invoices with a payment received in the period.
+macro_rules! paid_in_period {
+    () => {
+        "(SELECT a.invoice_id FROM payment_allocation a JOIN payment p ON p.id = a.payment_id \
+          WHERE substr(p.date, 1, 10) >= COALESCE(?1, '0000-00-00') \
+            AND substr(p.date, 1, 10) <= COALESCE(?2, '9999-12-31'))"
+    };
+}
+
+/// Tax in the payments received in the period. A part-payment covers each of the invoice's rates in
+/// proportion, and an invoice's payments together always come to exactly its own tax. (An invoice
+/// can only be voided while it has no payments, so voids never appear here.)
+async fn tax_when_paid(
+    db: &Db,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Vec<TaxSummaryRow>, DataError> {
+    // One snapshot for both reads.
+    let mut tx = db.begin().await?;
+    let rates: Vec<(i64, String, i64, i64, i64)> = sqlx::query_as(concat!(
+        "SELECT invoice_id, tax_rate_name, tax_rate_ppm, SUM(net_minor), SUM(tax_minor) \
+         FROM invoice_line WHERE invoice_id IN ",
+        paid_in_period!(),
+        " GROUP BY invoice_id, tax_rate_name, tax_rate_ppm \
+         ORDER BY invoice_id, tax_rate_ppm DESC, tax_rate_name"
+    ))
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *tx)
+    .await?;
+    // Every payment on those invoices, since what one covers depends on those recorded before it.
+    let payments: Vec<(i64, i64, bool)> = sqlx::query_as(concat!(
+        "SELECT a.invoice_id, a.amount_minor, \
+                substr(p.date, 1, 10) >= COALESCE(?1, '0000-00-00') \
+                  AND substr(p.date, 1, 10) <= COALESCE(?2, '9999-12-31') \
+         FROM payment_allocation a JOIN payment p ON p.id = a.payment_id \
+         WHERE a.invoice_id IN ",
+        paid_in_period!(),
+        " ORDER BY a.invoice_id, p.id"
+    ))
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut totals: BTreeMap<(std::cmp::Reverse<i64>, &str), (i64, i64)> = BTreeMap::new();
+    let mut payments = payments.as_slice();
+    for invoice in rates.chunk_by(|a, b| a.0 == b.0) {
+        let id = invoice[0].0;
+        let start = payments.partition_point(|p| p.0 < id);
+        let end = payments.partition_point(|p| p.0 <= id);
+        let parts: Vec<Money> = invoice
+            .iter()
+            .flat_map(|r| [Money::from_minor(r.3), Money::from_minor(r.4)])
+            .collect();
+        let mut paid = 0;
+        for (_, amount, in_period) in &payments[start..end] {
+            let before = paid_shares(&parts, Money::from_minor(paid));
+            paid += amount;
+            if !in_period {
+                continue;
+            }
+            let after = paid_shares(&parts, Money::from_minor(paid));
+            for (i, rate) in invoice.iter().enumerate() {
+                let covered = |part: usize| after[part].minor() - before[part].minor();
+                let total = totals
+                    .entry((std::cmp::Reverse(rate.2), rate.1.as_str()))
+                    .or_default();
+                total.0 += covered(2 * i);
+                total.1 += covered(2 * i + 1);
+            }
+        }
+        payments = &payments[end..];
+    }
+    Ok(totals
+        .into_iter()
+        .filter(|(_, (net, tax))| *net != 0 || *tax != 0)
+        .map(|((ppm, name), (net_minor, tax_minor))| TaxSummaryRow {
+            tax_rate_name: name.to_owned(),
+            tax_rate_ppm: ppm.0,
+            net_minor,
+            tax_minor,
+            gross_minor: net_minor + tax_minor,
+        })
+        .collect())
+}
+
+/// Tax on invoices issued in the period, less those voided in it.
+async fn tax_when_issued(
+    db: &Db,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Vec<TaxSummaryRow>, DataError> {
     Ok(sqlx::query_as::<_, TaxSummaryRow>(
         "WITH signed AS ( \
            SELECT l.tax_rate_name, l.tax_rate_ppm, i.issue_date AS period_date, \
@@ -321,7 +436,7 @@ mod tests {
         let voided = seed_invoice(&pool, c, 77700, 100_000, true).await;
         invoices::void(&pool, voided).await?;
 
-        let tax = tax_summary(&pool, None, None).await?;
+        let tax = tax_summary(&pool, TaxBasis::Accrual, None, None).await?;
         assert_eq!(tax.len(), 2);
         let gst = tax.iter().find(|r| r.tax_rate_ppm == 100_000).unwrap();
         assert_eq!(gst.net_minor, 10000);
@@ -351,9 +466,14 @@ mod tests {
         assert_eq!(by_customer[0].paid_minor, 2000);
 
         // Date bounds exclude everything when the window is in the past.
-        assert!(tax_summary(&pool, Some("2000-01-01"), Some("2000-12-31"))
-            .await?
-            .is_empty());
+        assert!(tax_summary(
+            &pool,
+            TaxBasis::Accrual,
+            Some("2000-01-01"),
+            Some("2000-12-31")
+        )
+        .await?
+        .is_empty());
 
         // Exports: drafts are never exported; the void is listed with a zero balance.
         let rows = invoice_export_rows(&pool, None, None).await?;
@@ -368,9 +488,86 @@ mod tests {
         assert!(sales_by_month(&pool, Some("2026-02-29"), None)
             .await
             .is_err());
-        assert!(tax_summary(&pool, Some("2026-12-01"), Some("2026-01-01"))
-            .await
-            .is_err());
+        assert!(tax_summary(
+            &pool,
+            TaxBasis::Accrual,
+            Some("2026-12-01"),
+            Some("2026-01-01")
+        )
+        .await
+        .is_err());
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn cash_basis_counts_tax_when_it_is_paid(pool: Db) -> Result<(), DataError> {
+        let mut business = settings::get(&pool).await?;
+        business.business_name = "Test business".into();
+        settings::update(&pool, &business).await?;
+        let c = customers::create(
+            &pool,
+            &customers::CustomerInput {
+                name: "Acme".into(),
+                email: String::new(),
+                phone: String::new(),
+                billing_address: String::new(),
+                notes: String::new(),
+            },
+        )
+        .await?;
+        let line = |price: i64, name: &str, ppm: i64| invoices::LineInput {
+            item_id: None,
+            description: "Work".into(),
+            quantity: "1".into(),
+            unit_price_minor: price,
+            tax_rate_name: name.into(),
+            tax_rate_ppm: ppm,
+            tax_inclusive: false,
+        };
+        // $33.33 + $3.33 GST, and $10.01 untaxed: $46.67 altogether, paid in three odd amounts.
+        let lines = [line(3_333, "GST 10%", 100_000), line(1_001, "No Tax", 0)];
+        let inv = invoices::create_draft(&pool, c, &lines, None, "").await?;
+        invoices::issue(&pool, inv).await?;
+        seed_invoice(&pool, c, 9_900, 100_000, true).await; // unpaid: not in a cash report
+        for (amount, date) in [
+            (1_000, "2026-03-31"),
+            (1_234, "2026-04-01"),
+            (2_433, "2026-07-01"),
+        ] {
+            payments::record_payment_dated(&pool, inv, amount, "bank", "", Some(date)).await?;
+        }
+
+        let cash = |from: &'static str, to: &'static str| {
+            let db = pool.clone();
+            async move { tax_summary(&db, TaxBasis::Cash, Some(from), Some(to)).await }
+        };
+        let sum = |rows: &[TaxSummaryRow]| rows.iter().map(|r| r.gross_minor).sum::<i64>();
+        let march = cash("2026-01-01", "2026-03-31").await?;
+        let june = cash("2026-04-01", "2026-06-30").await?;
+        let september = cash("2026-07-01", "2026-09-30").await?;
+        // Each period's rows come to exactly the cash received in it.
+        assert_eq!(
+            [sum(&march), sum(&june), sum(&september)],
+            [1_000, 1_234, 2_433]
+        );
+        assert_eq!(march[0].tax_rate_name, "GST 10%", "highest rate first");
+        assert_eq!(march[0].tax_minor, 72); // 3.33 × 10.00 / 46.67, by running totals
+
+        // Together the periods come to exactly the invoice, whatever the rounding along the way.
+        let all = tax_summary(&pool, TaxBasis::Cash, None, None).await?;
+        let gst: Vec<_> = [&march, &june, &september]
+            .iter()
+            .flat_map(|rows| rows.iter().filter(|r| r.tax_rate_ppm > 0))
+            .collect();
+        assert_eq!(gst.iter().map(|r| r.tax_minor).sum::<i64>(), 333);
+        assert_eq!(gst.iter().map(|r| r.net_minor).sum::<i64>(), 3_333);
+        assert_eq!((all[0].net_minor, all[0].tax_minor), (3_333, 333));
+        assert_eq!((all[1].net_minor, all[1].tax_minor), (1_001, 0));
+
+        // The accrual report is unaffected by payments.
+        let accrual = tax_summary(&pool, TaxBasis::Accrual, None, None).await?;
+        assert_eq!(accrual[0].tax_minor, 333 + 990);
+        assert!(cash("2025-01-01", "2025-12-31").await?.is_empty());
         Ok(())
     }
 
@@ -397,9 +594,14 @@ mod tests {
             .execute(&pool)
             .await?;
         let march = |db: Db| async move {
-            tax_summary(&db, Some("2026-03-01"), Some("2026-03-31"))
-                .await
-                .unwrap()
+            tax_summary(
+                &db,
+                TaxBasis::Accrual,
+                Some("2026-03-01"),
+                Some("2026-03-31"),
+            )
+            .await
+            .unwrap()
         };
         let before = march(pool.clone()).await;
         invoices::void(&pool, inv).await?;
@@ -410,7 +612,7 @@ mod tests {
         );
 
         let today = crate::db::today_local(&pool).await?;
-        let now = tax_summary(&pool, Some(&today), Some(&today)).await?;
+        let now = tax_summary(&pool, TaxBasis::Accrual, Some(&today), Some(&today)).await?;
         assert_eq!(now[0].net_minor, -10000);
         assert_eq!(now[0].tax_minor, -1000);
         let month = sales_by_month(&pool, Some(&today), Some(&today)).await?;

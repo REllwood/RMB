@@ -29,8 +29,8 @@ First release candidate of the v1 core.
   (status re-derives), and per-invoice payment history.
 
 ### Reporting & data
-- Reports: tax collected per rate for any period, sales by month, and top customers, with preset and
-  custom date ranges.
+- Reports: tax collected per rate for any period, sales by month, and top customers, for months,
+  quarters, financial years or custom dates. Tax can count when invoiced (accrual) or when paid (cash).
 - CSV exports for invoices, payments, and customers.
 - Payment details (such as a bank account) in Settings, printed as "How to pay" on invoices with a
   balance owing, with the invoice number as the reference. They are frozen when an invoice is issued.

@@ -36,6 +36,8 @@ const settings: Settings = {
   default_due_days: 14,
   payment_details: "",
   paper_size: "auto",
+  financial_year_start: 1,
+  tax_basis: "accrual",
   currency_locked: true,
 };
 

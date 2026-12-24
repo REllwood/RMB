@@ -114,6 +114,7 @@ vi.mock("@/lib/ipc", () => ({ ipc }));
 import { Layout } from "@/app/Layout";
 import { InvoicesPage } from "@/features/invoices/InvoicesPage";
 import { QuotesPage } from "@/features/quotes/QuotesPage";
+import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ToastProvider } from "@/components/ui/toast";
 
@@ -461,6 +462,24 @@ describe("issuing, paying and voiding", () => {
   });
 });
 
+describe("tax report", () => {
+  it("opens on the business's own basis and can show the other", async () => {
+    ipc.getSettings.mockResolvedValue({ ...settings, tax_basis: "cash", financial_year_start: 7 });
+    ipc.reportTaxSummary.mockResolvedValue([]);
+    ipc.reportSalesMonthly.mockResolvedValue([]);
+    ipc.reportSalesCustomers.mockResolvedValue([]);
+    const user = renderPage(<ReportsPage />);
+    await waitFor(() => expect(ipc.reportTaxSummary).toHaveBeenCalled());
+    // Never asked on another basis first, which would flash the wrong figures.
+    expect(ipc.reportTaxSummary.mock.calls.every(([basis]) => basis === "cash")).toBe(true);
+    expect(ipc.reportTaxSummary.mock.lastCall![1]).toMatch(/-07-01$/);
+    expect(screen.getByRole("option", { name: "Last financial year" })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Tax counts"), "When invoiced (accrual)");
+    await waitFor(() => expect(ipc.reportTaxSummary.mock.lastCall![0]).toBe("accrual"));
+  });
+});
+
 describe("business setup", () => {
   it("saves payment details and carries numbering on from another system", async () => {
     ipc.getSettings.mockResolvedValue({
@@ -479,6 +498,8 @@ describe("business setup", () => {
       number_pad: 4,
       payment_details: "",
       paper_size: "auto",
+      financial_year_start: 1,
+      tax_basis: "accrual",
     });
     ipc.listTaxRates.mockResolvedValue([]);
     ipc.listArchivedTaxRates.mockResolvedValue([]);
@@ -516,6 +537,8 @@ describe("business setup", () => {
       default_tax_rate_id: null,
       payment_details: "",
       paper_size: "auto",
+      financial_year_start: 1,
+      tax_basis: "accrual",
     } as Settings;
     ipc.getSettings.mockResolvedValue(usd);
     ipc.listTaxRates.mockResolvedValue([]);
@@ -523,6 +546,7 @@ describe("business setup", () => {
     ipc.applyTaxPreset.mockResolvedValue({
       currency: "AUD",
       tax_label: "ABN",
+      financial_year_start: 7,
       currency_changed: true,
     });
     const user = renderPage(<SettingsPage />);
@@ -531,7 +555,11 @@ describe("business setup", () => {
     expect(await screen.findByText(/your currency is now AUD/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(ipc.updateSettings).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ currency: "AUD", tax_label: "ABN" }),
+      expect.objectContaining({
+        currency: "AUD",
+        tax_label: "ABN",
+        financial_year_start: 7,
+      }),
     );
   });
 });

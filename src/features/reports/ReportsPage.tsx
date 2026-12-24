@@ -4,7 +4,6 @@ import { FileDown } from "lucide-react";
 
 import { ipc } from "@/lib/ipc";
 import { useIpcQuery } from "@/lib/useIpc";
-import { todayLocalISO } from "@/lib/format";
 import { useMoneyFormat } from "@/lib/money";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
@@ -23,35 +22,8 @@ import {
 } from "@/components/ui/table";
 import { ErrorState, Loading } from "@/components/ui/states";
 import { taxLabel } from "@/features/shared/lines";
-
-type Preset = "this-month" | "last-month" | "this-year" | "all-time" | "custom";
-
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/** Inclusive local-date range for a preset; null bound = unbounded. */
-function presetRange(preset: Preset): { from: string | null; to: string | null } {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth(); // 0-based
-  switch (preset) {
-    case "this-month":
-      return { from: `${y}-${pad(m + 1)}-01`, to: todayLocalISO() };
-    case "last-month": {
-      const first = new Date(y, m - 1, 1);
-      const last = new Date(y, m, 0); // day 0 of this month = last day of previous
-      return {
-        from: `${first.getFullYear()}-${pad(first.getMonth() + 1)}-01`,
-        to: `${last.getFullYear()}-${pad(last.getMonth() + 1)}-${pad(last.getDate())}`,
-      };
-    }
-    case "this-year":
-      return { from: `${y}-01-01`, to: todayLocalISO() };
-    default:
-      return { from: null, to: null };
-  }
-}
+import { describeRange, presetOptions, presetRange, type Preset } from "@/features/reports/periods";
+import type { TaxBasis } from "@/lib/types";
 
 export function ReportsPage() {
   const money = useMoneyFormat();
@@ -61,15 +33,24 @@ export function ReportsPage() {
   const [customTo, setCustomTo] = useState("");
   const [exporting, setExporting] = useState<"invoices" | "payments" | "customers" | null>(null);
 
+  const settingsQ = useIpcQuery(["settings"], ipc.getSettings);
+  const yearStart = settingsQ.data?.financial_year_start ?? 1;
+  // The business's usual basis, unless another is being looked at.
+  const [chosenBasis, setBasis] = useState<TaxBasis | null>(null);
+  const basis = chosenBasis ?? settingsQ.data?.tax_basis ?? "accrual";
+
   const range =
-    preset === "custom" ? { from: customFrom || null, to: customTo || null } : presetRange(preset);
+    preset === "custom"
+      ? { from: customFrom || null, to: customTo || null }
+      : presetRange(preset, yearStart);
   const key = [range.from, range.to];
   const rangeValid = !range.from || !range.to || range.from <= range.to;
 
   const taxQ = useIpcQuery(
-    ["report-tax", ...key],
-    () => ipc.reportTaxSummary(range.from, range.to),
-    rangeValid,
+    ["report-tax", basis, ...key],
+    () => ipc.reportTaxSummary(basis, range.from, range.to),
+    // Wait for the settings, so the first figures shown are on the business's own basis.
+    rangeValid && !settingsQ.isLoading,
   );
   const monthQ = useIpcQuery(
     ["report-month", ...key],
@@ -127,18 +108,23 @@ export function ReportsPage() {
           {(p) => (
             <Select
               {...p}
-              className="w-44"
+              className="w-52"
               value={preset}
               onChange={(e) => setPreset(e.target.value as Preset)}
             >
-              <option value="this-month">This month</option>
-              <option value="last-month">Last month</option>
-              <option value="this-year">This year</option>
-              <option value="all-time">All time</option>
-              <option value="custom">Custom dates…</option>
+              {presetOptions(yearStart).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </Select>
           )}
         </Field>
+        {preset !== "custom" && (
+          <p role="status" className="pb-2 text-sm text-muted-foreground">
+            {describeRange(range)}
+          </p>
+        )}
         {preset === "custom" && (
           <>
             <Field label="From" hint="Leave blank to start from the beginning">
@@ -175,11 +161,26 @@ export function ReportsPage() {
         <CardHeader>
           <CardTitle className="text-base">Tax collected</CardTitle>
           <CardDescription>
-            Per rate, from line-level invoice snapshots. Confirm filing treatment with your
-            accountant or tax authority.
+            {basis === "cash"
+              ? "Tax in the payments received in the period. A part-payment covers each rate on its invoice in proportion."
+              : "Tax on invoices issued in the period, less any voided in it, whether or not they are paid."}{" "}
+            Confirm which basis you report on with your accountant or tax authority.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          <Field label="Tax counts">
+            {(p) => (
+              <Select
+                {...p}
+                className="w-64"
+                value={basis}
+                onChange={(e) => setBasis(e.target.value as TaxBasis)}
+              >
+                <option value="accrual">When invoiced (accrual)</option>
+                <option value="cash">When paid (cash)</option>
+              </Select>
+            )}
+          </Field>
           {!rangeValid ? (
             invalidRange
           ) : taxQ.isLoading ? (
