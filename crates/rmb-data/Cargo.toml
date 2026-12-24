@@ -11,9 +11,9 @@ rmb-domain = { path = "../rmb-domain" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 # Vendor SQLite into the binary so end-users need no system SQLite (offline Win/Mac distribution).
-libsqlite3-sys = { version = "0.37", features = ["bundled"] }
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 rust_decimal = { workspace = true }
 
 [dev-dependencies]

@@ -12,11 +12,6 @@ pub async fn list_items(db: State<'_, Db>, search: Option<String>) -> Result<Vec
 }
 
 #[tauri::command]
-pub async fn get_item(db: State<'_, Db>, id: i64) -> Result<Option<Item>, AppError> {
-    Ok(items::get(&db, id).await?)
-}
-
-#[tauri::command]
 pub async fn create_item(db: State<'_, Db>, input: ItemInput) -> Result<i64, AppError> {
     Ok(items::create(&db, &input).await?)
 }

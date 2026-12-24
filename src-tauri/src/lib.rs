@@ -97,7 +97,6 @@ pub fn run() {
             commands::customers::customer_history,
             // catalog + stock
             commands::catalog::list_items,
-            commands::catalog::get_item,
             commands::catalog::create_item,
             commands::catalog::update_item,
             commands::catalog::delete_item,

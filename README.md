@@ -101,15 +101,14 @@ cargo test --workspace --all-targets
 npm run check          # versions, IPC surface, types, lint, formatting, tests, build
 ```
 
-There are 227 automated tests: 119 Rust tests and 108 front-end tests. Money, tax and inventory rules
-are property-tested. Repositories run against real SQLite databases. Concurrency tests repeat races in
-payments, numbering, stock, quote conversion, job billing and recurring generation, on databases
-configured exactly as the app configures them. An invariants test drives hundreds of random actions and
-checks after each one that stock, document totals, invoice status and every report still agree. Every
-screen, detail view, form and key dialog is checked for accessibility violations, and colour contrast
-is checked from the stylesheet in both themes. CI runs all of it on every pull request. Automated
-tests don't replace a manual pass over the installers and core workflows on clean machines before
-each release.
+Money, tax and inventory rules are property-tested. Repositories run against real SQLite databases.
+Concurrency tests repeat races in payments, numbering, stock, quote conversion, job billing and
+recurring generation, on databases configured exactly as the app configures them. An invariants test
+drives hundreds of random actions and checks after each one that stock, document totals, invoice
+status and every report still agree. Every screen, detail view, form and key dialog is checked for
+accessibility violations, and colour contrast is checked from the stylesheet in both themes. CI runs
+all of it on Linux, Windows and macOS for every pull request, and weekly. Automated tests don't
+replace a manual pass over the installers and core workflows on clean machines before each release.
 
 ## Roadmap
 
