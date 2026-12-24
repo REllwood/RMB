@@ -14,6 +14,8 @@
   ],
 )
 #set text(size: 10pt)
+// Only given when the text needs more than the embedded fonts.
+#set text(font: sys.inputs.at("fonts", default: ())) if "fonts" in sys.inputs
 
 #grid(
   columns: (1fr, auto),

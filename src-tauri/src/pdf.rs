@@ -1,22 +1,49 @@
-//! PDF generation via Typst — fully offline, using Typst's embedded default fonts so output is
-//! byte-identical across platforms. All money/dates are pre-formatted to strings in Rust.
+//! PDF generation via Typst — fully offline. Typst's embedded fonts make output byte-identical across
+//! platforms; only text they can't draw brings in fonts installed on this computer (see
+//! [`crate::fonts`]). All money/dates are pre-formatted to strings in Rust.
+
+use std::collections::BTreeSet;
 
 use rust_decimal::Decimal;
 use typst::foundations::{Bytes, Dict, IntoValue};
 use typst_as_lib::TypstEngine;
 
+use crate::fonts;
+
 const TEMPLATE: &str = include_str!("../assets/templates/document.typ");
+
+/// A finished PDF, and any characters in it that no available font can draw (they print as boxes).
+#[derive(Debug)]
+pub struct Rendered {
+    pub bytes: Vec<u8>,
+    pub undrawable: BTreeSet<char>,
+}
 
 /// Render the document template to PDF bytes. `logo` is optional raster bytes + Typst format
 /// name ("png" / "jpg") for the business logo in the header.
-pub fn render(json_data: &str, logo: Option<(Vec<u8>, String)>) -> Result<Vec<u8>, String> {
+pub fn render(json_data: &str, logo: Option<(Vec<u8>, String)>) -> Result<Rendered, String> {
+    let document = serde_json::from_str(json_data).map_err(|e| e.to_string())?;
+    let mut all_fonts = fonts::embedded().to_vec();
+    let mut undrawable = fonts::undrawable(&document, &all_fonts);
+    let mut families: Vec<String> = Vec::new();
+    if !undrawable.is_empty() {
+        let (extra, still_missing) = fonts::covering(&fonts::installed(), undrawable);
+        // In order, so an added font only draws what the embedded ones can't.
+        families.extend(fonts::EMBEDDED_ORDER.map(String::from));
+        families.extend(extra.iter().map(|f| f.info().family.as_str().to_owned()));
+        all_fonts.extend(extra);
+        undrawable = still_missing;
+    }
     let engine = TypstEngine::builder()
         .main_file(TEMPLATE)
-        .fonts(typst_assets::fonts())
+        .fonts(all_fonts)
         .build();
 
     let mut inputs = Dict::new();
     inputs.insert("data".into(), json_data.into_value());
+    if !families.is_empty() {
+        inputs.insert("fonts".into(), families.into_value());
+    }
     if let Some((bytes, format)) = logo {
         inputs.insert("logo".into(), Bytes::new(bytes).into_value());
         inputs.insert("logo_format".into(), format.into_value());
@@ -26,7 +53,7 @@ pub fn render(json_data: &str, logo: Option<(Vec<u8>, String)>) -> Result<Vec<u8
         .compile_with_input(inputs)
         .output
         .map_err(|e| format!("the PDF could not be laid out ({})", describe(&e)))?;
-    typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default()).map_err(|diagnostics| {
+    let bytes = typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default()).map_err(|diagnostics| {
         format!(
             "the PDF could not be written ({})",
             diagnostics
@@ -35,7 +62,8 @@ pub fn render(json_data: &str, logo: Option<(Vec<u8>, String)>) -> Result<Vec<u8
                 .collect::<Vec<_>>()
                 .join("; ")
         )
-    })
+    })?;
+    Ok(Rendered { bytes, undrawable })
 }
 
 /// A readable summary of a Typst failure (its messages, not the internal debug structure).
@@ -115,16 +143,32 @@ mod tests {
         })
         .to_string();
 
-        let pdf = render(&data, None).expect("render should succeed");
+        let rendered = render(&data, None).expect("render should succeed");
+        assert!(rendered.undrawable.is_empty());
+        let pdf = rendered.bytes;
         assert!(pdf.starts_with(b"%PDF"), "output should be a PDF");
         assert!(pdf.len() > 1000, "pdf should have content");
 
         // With a logo: still a valid PDF, and bigger than the unbranded one (image embedded).
         let logo = include_bytes!("../assets/test-logo.png").to_vec();
-        let branded =
-            render(&data, Some((logo, "png".into()))).expect("logo render should succeed");
+        let branded = render(&data, Some((logo, "png".into())))
+            .expect("logo render should succeed")
+            .bytes;
         assert!(branded.starts_with(b"%PDF"));
         assert!(branded.len() > pdf.len(), "logo should add content");
+    }
+
+    #[test]
+    fn text_beyond_the_embedded_fonts_still_makes_a_pdf() {
+        // Whether these are drawn or reported depends on the fonts installed; either way it renders.
+        let data = json!({
+            "title": "t", "kind": "INVOICE", "business_name": "株式会社サクラ محمد",
+            "business_lines": [], "meta": [], "customer_block": [], "lines": [], "totals": [],
+        })
+        .to_string();
+        let rendered = render(&data, None).expect("render should succeed");
+        assert!(rendered.bytes.starts_with(b"%PDF"));
+        assert!(!rendered.undrawable.contains(&'م'), "Arabic is embedded");
     }
 
     #[test]

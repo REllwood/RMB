@@ -41,6 +41,8 @@ export const ipc = {
   getMeta: (key: string) => invoke<string | null>("get_meta", { key }),
   setMeta: (key: string, value: string) => invoke<void>("set_meta", { key, value }),
   dismissStartupWarning: () => invoke<void>("dismiss_startup_warning"),
+  logFile: () => invoke<string | null>("log_file"),
+  logUiError: (message: string) => invoke<void>("log_ui_error", { message }),
   backupDatabase: (dest: string) => invoke<void>("backup_database", { dest }),
   restoreDatabase: (src: string) => invoke<void>("restore_database", { src }),
   backupFolder: () => invoke<string>("backup_folder"),
@@ -165,8 +167,12 @@ export const ipc = {
     invoke<void>("export_payments_csv", { dest, from, to }),
   exportCustomersCsv: (dest: string) => invoke<void>("export_customers_csv", { dest }),
 
-  // pdf export (dest path chosen via the dialog plugin in the UI)
-  exportInvoicePdf: (id: number, dest: string) => invoke<void>("export_invoice_pdf", { id, dest }),
-  exportQuotePdf: (id: number, dest: string) => invoke<void>("export_quote_pdf", { id, dest }),
-  exportReceiptPdf: (id: number, dest: string) => invoke<void>("export_receipt_pdf", { id, dest }),
+  // pdf export (dest path chosen via the dialog plugin in the UI); resolves to a note for the user
+  // if some characters couldn't be drawn
+  exportInvoicePdf: (id: number, dest: string) =>
+    invoke<string | null>("export_invoice_pdf", { id, dest }),
+  exportQuotePdf: (id: number, dest: string) =>
+    invoke<string | null>("export_quote_pdf", { id, dest }),
+  exportReceiptPdf: (id: number, dest: string) =>
+    invoke<string | null>("export_receipt_pdf", { id, dest }),
 };

@@ -31,6 +31,8 @@ First release candidate of the v1 core.
   custom date ranges.
 - CSV exports for invoices, payments, and customers.
 - PDF export for invoices, quotes, and payment receipts, generated offline from an embedded template.
+  Text the embedded fonts can't draw (such as Japanese or Thai) uses fonts installed on the computer,
+  and any character still without one is named instead of silently printing as a box.
   Unit prices before tax always multiply out to the amount printed beside them, and each tax rate
   reads the same in the line table and the totals.
 - Dashboard: money owed, overdue, unpaid/draft/paid counts, low stock, and recent invoices.
@@ -52,6 +54,8 @@ First release candidate of the v1 core.
   same per-line rounding as the saved document.
 - Voids are reported in their own period, drafts released by a void or delete can be billed again, and
   numbering skips numbers already used after a prefix change.
+- A screen that fails to load says so and leaves the rest of the app usable. Problems are kept in a
+  small local log, shown under Settings → About & support.
 - Forms ask before unsaved changes are discarded, and simple forms submit with Enter.
 - Automated tests for the rules, repositories and screens, including repeated concurrency races on
   production-configured databases, a randomised invariants run, and an end-to-end pass over the full

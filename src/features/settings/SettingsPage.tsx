@@ -1,4 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import { useUnsavedChanges } from "@/app/nav";
@@ -61,6 +62,8 @@ export function SettingsPage() {
   const settingsQ = useIpcQuery(["settings"], () => ipc.getSettings());
   const taxQ = useIpcQuery(["tax-rates"], () => ipc.listTaxRates());
   const backupFolderQ = useIpcQuery(["backup-folder"], () => ipc.backupFolder());
+  const versionQ = useIpcQuery(["version"], () => getVersion());
+  const logFileQ = useIpcQuery(["log-file"], () => ipc.logFile());
   const [form, setForm] = useState<Settings | null>(null);
   const [status, setStatus] = useState("");
 
@@ -878,6 +881,24 @@ export function SettingsPage() {
             Restore…
           </Button>
         </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>About &amp; support</CardTitle>
+          <CardDescription>
+            RMB {versionQ.data ?? ""} · free and open source. Report a problem at
+            github.com/REllwood/RMB/issues.
+          </CardDescription>
+        </CardHeader>
+        {logFileQ.data && (
+          <CardContent className="text-sm">
+            <span className="text-muted-foreground">
+              Problem log (error messages only, kept on this computer):{" "}
+            </span>
+            <span className="break-all font-mono text-xs">{logFileQ.data}</span>
+          </CardContent>
+        )}
       </Card>
 
       <ConfirmDialog

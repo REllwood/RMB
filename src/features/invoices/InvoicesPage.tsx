@@ -365,8 +365,8 @@ function InvoiceDetailView({
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
       if (path) {
-        await ipc.exportInvoicePdf(invoice.id, path);
-        toast("success", "Invoice PDF exported");
+        const note = await ipc.exportInvoicePdf(invoice.id, path);
+        toast(note ? "error" : "success", note ?? "Invoice PDF exported");
       }
     } catch (error) {
       toast("error", error instanceof Error ? error.message : String(error));
@@ -383,8 +383,8 @@ function InvoiceDetailView({
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
       if (path) {
-        await ipc.exportReceiptPdf(invoice.id, path);
-        toast("success", "Receipt PDF exported");
+        const note = await ipc.exportReceiptPdf(invoice.id, path);
+        toast(note ? "error" : "success", note ?? "Receipt PDF exported");
       }
     } catch (error) {
       toast("error", error instanceof Error ? error.message : String(error));

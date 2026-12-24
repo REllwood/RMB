@@ -28,6 +28,11 @@ impl From<&str> for AppError {
 
 impl From<rmb_data::DataError> for AppError {
     fn from(value: rmb_data::DataError) -> Self {
+        // Validation messages are part of normal use; anything else is worth keeping for support,
+        // in full, because the user sees a translated version.
+        if !matches!(value, rmb_data::DataError::Other(_)) {
+            crate::logging::error(&format!("database: {value}"));
+        }
         AppError::Data(value.user_message())
     }
 }

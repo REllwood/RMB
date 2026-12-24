@@ -1,5 +1,6 @@
 //! PDF export commands for invoices, quotes, and payment receipts.
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use rmb_data::db::Db;
@@ -225,16 +226,42 @@ fn load_logo_path(path: Option<&str>) -> Option<(Vec<u8>, String)> {
 }
 
 /// Render and save a PDF. A logo that can't be rendered (e.g. an old, corrupt file) must never
-/// block a document, so a failed render is retried without it.
-fn write_pdf(json_data: &str, logo: Option<(Vec<u8>, String)>, dest: &str) -> Result<(), AppError> {
-    let bytes = match pdf::render(json_data, logo.clone()) {
-        Ok(bytes) => bytes,
+/// block a document, so a failed render is retried without it. Returns a note for the user when some
+/// of the text couldn't be drawn.
+fn write_pdf(
+    json_data: &str,
+    logo: Option<(Vec<u8>, String)>,
+    dest: &str,
+) -> Result<Option<String>, AppError> {
+    let rendered = match pdf::render(json_data, logo.clone()) {
+        Ok(rendered) => rendered,
         Err(_) if logo.is_some() => pdf::render(json_data, None).map_err(AppError::Message)?,
         Err(error) => return Err(AppError::Message(error)),
     };
-    std::fs::write(dest, bytes)
+    std::fs::write(dest, rendered.bytes)
         .map_err(|e| AppError::Message(format!("could not save the PDF: {e}")))?;
-    Ok(())
+    Ok(undrawable_note(&rendered.undrawable))
+}
+
+/// What to tell the user about characters that print as boxes.
+fn undrawable_note(characters: &BTreeSet<char>) -> Option<String> {
+    const SHOWN: usize = 8;
+    if characters.is_empty() {
+        return None;
+    }
+    let mut list = characters
+        .iter()
+        .take(SHOWN)
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if characters.len() > SHOWN {
+        list.push_str(" …");
+    }
+    Some(format!(
+        "The PDF was saved, but this computer has no font for some of its characters, so they print \
+         as boxes: {list}. Install a font for that language, then export it again."
+    ))
 }
 
 /// One document line as the PDF needs it.
@@ -328,7 +355,11 @@ fn line_table(lines: &[PdfLine<'_>], currency: &str) -> (Vec<&'static str>, Vec<
 }
 
 #[tauri::command]
-pub async fn export_invoice_pdf(db: State<'_, Db>, id: i64, dest: String) -> Result<(), AppError> {
+pub async fn export_invoice_pdf(
+    db: State<'_, Db>,
+    id: i64,
+    dest: String,
+) -> Result<Option<String>, AppError> {
     crate::commands::backup::ensure_extension(&dest, &["pdf"])?;
     let detail = invoices::get_detail(&db, id)
         .await?
@@ -438,7 +469,11 @@ pub async fn export_invoice_pdf(db: State<'_, Db>, id: i64, dest: String) -> Res
 
 /// Receipt for an invoice's recorded payments — proof of what was paid and what remains.
 #[tauri::command]
-pub async fn export_receipt_pdf(db: State<'_, Db>, id: i64, dest: String) -> Result<(), AppError> {
+pub async fn export_receipt_pdf(
+    db: State<'_, Db>,
+    id: i64,
+    dest: String,
+) -> Result<Option<String>, AppError> {
     crate::commands::backup::ensure_extension(&dest, &["pdf"])?;
     let detail = invoices::get_detail(&db, id)
         .await?
@@ -536,7 +571,11 @@ pub async fn export_receipt_pdf(db: State<'_, Db>, id: i64, dest: String) -> Res
 }
 
 #[tauri::command]
-pub async fn export_quote_pdf(db: State<'_, Db>, id: i64, dest: String) -> Result<(), AppError> {
+pub async fn export_quote_pdf(
+    db: State<'_, Db>,
+    id: i64,
+    dest: String,
+) -> Result<Option<String>, AppError> {
     crate::commands::backup::ensure_extension(&dest, &["pdf"])?;
     let detail = quotes::get_detail(&db, id)
         .await?
@@ -834,7 +873,16 @@ mod tests {
             "notes": "Line one\nLine two #not-markup $x$",
         })
         .to_string();
-        assert!(pdf::render(&data, None).unwrap().starts_with(b"%PDF"));
+        assert!(pdf::render(&data, None).unwrap().bytes.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn characters_without_a_font_are_named() {
+        assert_eq!(undrawable_note(&BTreeSet::new()), None);
+        let note = undrawable_note(&BTreeSet::from(['株', '式'])).unwrap();
+        assert!(note.contains("boxes: 式 株."), "{note}");
+        let many = undrawable_note(&('一'..='丏').collect()).unwrap();
+        assert!(many.contains('…'));
     }
 
     #[test]
