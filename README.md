@@ -106,7 +106,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 npm run check          # versions, IPC surface, types, lint, formatting, tests, build
 
-# The real app, window and backend together (Linux, with webkit2gtk-driver and xvfb installed)
+# The real app, window and backend together (Linux, with WebKitWebDriver and xvfb installed)
 npm run tauri build -- --debug --no-bundle
 xvfb-run -a dbus-run-session -- npm run test:app
 ```

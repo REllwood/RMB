@@ -65,7 +65,8 @@ jobs:
 
   # The whole app, window and backend together, built the way it ships.
   app:
-    runs-on: ubuntu-latest
+    # Pinned: later releases rename the WebDriver package (to webkitgtk-webdriver).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
