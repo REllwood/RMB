@@ -24,6 +24,19 @@ export interface Settings {
   currency_locked: boolean;
 }
 
+/** What part of a document list to return (search and filtering happen in the database). */
+export interface ListQuery {
+  search: string | null;
+  status: string;
+  limit: number;
+}
+
+/** The first matching rows, and how many match altogether. */
+export interface Page<T> {
+  rows: T[];
+  total: number;
+}
+
 /** Settings a country preset may have changed (the first one also sets the currency). */
 export interface PresetOutcome {
   currency: string;
@@ -123,6 +136,13 @@ export interface InvoiceRow {
   due_days: number | null;
   /** Name frozen on the issued invoice (current name for drafts); kept for deleted customers. */
   customer_name: string;
+  /** Payments recorded so far. */
+  paid_minor: number;
+}
+
+/** Matching invoices, and what is still owed across all of them. */
+export interface InvoicePage extends Page<InvoiceRow> {
+  owed_minor: number;
 }
 
 export interface InvoiceLineRow {
@@ -188,6 +208,9 @@ export interface QuoteRow {
   customer_name: string;
   /** Number of the invoice it converted to, once issued. */
   converted_invoice_number: string | null;
+  /** The job it was converted to, if any. */
+  converted_job_id: number | null;
+  converted_job_title: string | null;
 }
 
 export type QuoteLineRow = InvoiceLineRow;

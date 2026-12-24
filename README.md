@@ -27,9 +27,11 @@ one part of this. RMB is an attempt to cover the whole loop in a single app you 
 - **Jobs & timekeeping** — track dated time entries (hours × rate) and materials against a job, then
   create an invoice from the job in one step. Billed work can't be pulled twice.
 - **Invoices** — built from catalog items or free lines, with exact per-line tax (inclusive or
-  exclusive, multiple rates), due dates, and overdue flags. Drafts are editable and deletable; issuing
-  assigns a gapless number, freezes a snapshot of your and the customer's details, and decrements stock
-  exactly once. Issued invoices are immutable — corrections go through void + reissue.
+  exclusive, multiple rates), due dates, and overdue flags. Drafts are editable and deletable;
+  issuing assigns a gapless number, freezes a snapshot of your and the customer's details, and
+  decrements stock exactly once. Issued invoices are immutable — corrections go through void +
+  reissue, and any invoice can be copied to a new draft. Search by number, customer or work, and
+  filter to what's unpaid or overdue.
 - **Recurring invoices** — weekly, fortnightly, monthly, quarterly, or yearly schedules that draft
   themselves when due (including catching up after time away). You still review and issue each one.
 - **Payments** — record partial or full payments with method and reference; status flows unpaid →

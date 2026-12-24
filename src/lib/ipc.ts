@@ -6,7 +6,7 @@ import type {
   CustomerSalesRow,
   DashboardSummary,
   InvoiceDetail,
-  InvoiceRow,
+  InvoicePage,
   Item,
   ItemInput,
   Job,
@@ -14,7 +14,9 @@ import type {
   JobInput,
   JobMaterialInput,
   LineInput,
+  ListQuery,
   MonthlySalesRow,
+  Page,
   Payment,
   PresetOutcome,
   QuoteDetail,
@@ -83,7 +85,8 @@ export const ipc = {
   itemMovements: (itemId: number) => invoke<StockMovement[]>("item_movements", { itemId }),
 
   // invoices + payments
-  listInvoices: () => invoke<InvoiceRow[]>("list_invoices"),
+  listInvoices: (query: ListQuery) => invoke<InvoicePage>("list_invoices", { query }),
+  copyInvoice: (id: number) => invoke<number>("copy_invoice", { id }),
   getInvoice: (id: number) => invoke<InvoiceDetail | null>("get_invoice", { id }),
   createInvoice: (customerId: number, lines: LineInput[], dueDate: string | null, notes: string) =>
     invoke<number>("create_invoice", { customerId, lines, dueDate, notes }),
@@ -111,7 +114,8 @@ export const ipc = {
   dashboardSummary: () => invoke<DashboardSummary>("dashboard_summary"),
 
   // quotes
-  listQuotes: () => invoke<QuoteRow[]>("list_quotes"),
+  listQuotes: (query: ListQuery) => invoke<Page<QuoteRow>>("list_quotes", { query }),
+  copyQuote: (id: number) => invoke<number>("copy_quote", { id }),
   getQuote: (id: number) => invoke<QuoteDetail | null>("get_quote", { id }),
   createQuote: (customerId: number, lines: LineInput[], validUntil: string | null, notes: string) =>
     invoke<number>("create_quote", { customerId, lines, validUntil, notes }),
@@ -128,7 +132,7 @@ export const ipc = {
   convertQuoteToJob: (quoteId: number) => invoke<number>("convert_quote_to_job", { quoteId }),
 
   // jobs + timekeeping
-  listJobs: () => invoke<Job[]>("list_jobs"),
+  listJobs: (query: ListQuery) => invoke<Page<Job>>("list_jobs", { query }),
   getJob: (id: number) => invoke<JobDetail | null>("get_job", { id }),
   createJob: (input: JobInput) => invoke<number>("create_job", { input }),
   setJobStatus: (id: number, status: string) => invoke<void>("set_job_status", { id, status }),

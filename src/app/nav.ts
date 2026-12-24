@@ -2,8 +2,18 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 
 import type { SectionId } from "@/app/sections";
 
+/** What to do in a section when it isn't opening one record. */
+export type NavIntent = {
+  /** Start its list on this filter (e.g. overdue invoices). */
+  filter?: string;
+  /** Start its list on this search. */
+  search?: string;
+  /** Start a new document for this customer. */
+  newForCustomer?: number;
+};
+
 /** Go to a section, optionally opening one record there (e.g. the invoice a quote became). */
-export type GoTo = (section: SectionId, recordId?: number) => void;
+export type GoTo = (section: SectionId, recordId?: number | null, intent?: NavIntent) => void;
 
 /** Imperative section navigation, provided by Layout. */
 export const NavContext = createContext<GoTo>(() => {});
@@ -15,17 +25,23 @@ export function useNav(): GoTo {
 /** The record the current section was opened on, if navigation asked for one. */
 export const NavTargetContext = createContext<number | null>(null);
 
+/** What navigation asked the current section to do, if it wasn't opening a record. */
+export const NavIntentContext = createContext<NavIntent>({});
+
 /** Moves keyboard focus to the start of the main content (provided by Layout). */
 export const ViewFocusContext = createContext<() => void>(() => {});
 
 /**
  * State for a page's current view (list / detail / form). Switching views unmounts whatever had
  * focus, so each switch also moves focus to the main content instead of dropping it on the page.
- * `initial` receives the record navigation asked this section to open, if any.
+ * `initial` receives the record navigation asked this section to open, if any, and the intent.
  */
-export function useView<T>(initial: (recordId: number | null) => T): [T, (next: T) => void] {
+export function useView<T>(
+  initial: (recordId: number | null, intent: NavIntent) => T,
+): [T, (next: T) => void] {
   const target = useContext(NavTargetContext);
-  const [view, setView] = useState<T>(() => initial(target));
+  const intent = useContext(NavIntentContext);
+  const [view, setView] = useState<T>(() => initial(target, intent));
   const focusView = useContext(ViewFocusContext);
   const show = useCallback(
     (next: T) => {

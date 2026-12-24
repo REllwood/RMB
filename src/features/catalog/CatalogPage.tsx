@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 
-import { useUnsavedEdits } from "@/app/nav";
+import { NavIntentContext, useUnsavedEdits } from "@/app/nav";
 import { formatTimestamp } from "@/lib/format";
 import { ipc } from "@/lib/ipc";
 import { useIpcMutation, useIpcQuery } from "@/lib/useIpc";
@@ -75,7 +75,7 @@ function draftFor(it: Item): Draft {
 const ARCHIVED_KEY = ["items", { archived: true }];
 
 export function CatalogPage() {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(useContext(NavIntentContext).search ?? "");
   // Each opened form gets a fresh key, so switching items starts from that item's values.
   const [editing, setEditing] = useState<{ key: number; draft: Draft } | null>(null);
   const [adjusting, setAdjusting] = useState<Item | null>(null);
@@ -84,7 +84,9 @@ export function CatalogPage() {
   const [showArchived, setShowArchived] = useState(false);
   const money = useMoneyFormat();
 
-  const listQ = useIpcQuery(["items", search], () => ipc.listItems(search || undefined));
+  const listQ = useIpcQuery(["items", search], () => ipc.listItems(search || undefined), true, {
+    keepPrevious: true,
+  });
   const archivedQ = useIpcQuery(ARCHIVED_KEY, () => ipc.listArchivedItems());
   const archiveMut = useIpcMutation(
     (id: number) => ipc.deleteItem(id),

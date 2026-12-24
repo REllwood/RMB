@@ -18,6 +18,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { ListTools, NoMatches, ShowMore } from "@/components/ui/list-tools";
+import { useList, type ListControls } from "@/lib/useList";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
@@ -65,6 +67,7 @@ function JobStatusBadge({ status }: { status: string }) {
 }
 
 export function JobsPage() {
+  const list = useList();
   const [view, setView] = useView<View>((recordId) =>
     recordId === null ? { mode: "list" } : { mode: "detail", id: recordId },
   );
@@ -85,7 +88,9 @@ export function JobsPage() {
           )
         }
       />
-      {view.mode === "list" && <JobList onOpen={(id) => setView({ mode: "detail", id })} />}
+      {view.mode === "list" && (
+        <JobList list={list} onOpen={(id) => setView({ mode: "detail", id })} />
+      )}
       {view.mode === "create" && <JobCreate onCreated={(id) => setView({ mode: "detail", id })} />}
       {view.mode === "detail" && (
         <JobDetailView id={view.id} onDeleted={() => setView({ mode: "list" })} />
@@ -94,11 +99,23 @@ export function JobsPage() {
   );
 }
 
-function JobList({ onOpen }: { onOpen: (id: number) => void }) {
-  const q = useIpcQuery(["jobs"], () => ipc.listJobs());
+const JOB_FILTERS = [
+  ["all", "All jobs"],
+  ["to_invoice", "Not yet invoiced"],
+  ["open", "Open"],
+  ["in_progress", "In progress"],
+  ["done", "Done"],
+  ["invoiced", "Invoiced"],
+] as const;
+
+function JobList({ list, onOpen }: { list: ListControls; onOpen: (id: number) => void }) {
+  const q = useIpcQuery(["jobs", list.query], () => ipc.listJobs(list.query), true, {
+    keepPrevious: true,
+  });
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  if (!q.data || q.data.length === 0)
+  const { rows, total } = q.data ?? { rows: [], total: 0 };
+  if (total === 0 && !list.narrowed)
     return (
       <EmptyState
         title="No jobs yet"
@@ -106,46 +123,68 @@ function JobList({ onOpen }: { onOpen: (id: number) => void }) {
       />
     );
   return (
-    <Card className="overflow-hidden py-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="pl-4">Title</TableHead>
-            <TableHead>Customer</TableHead>
-            <TableHead>Created</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>
-              <span className="sr-only">Open</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {q.data.map((j) => (
-            <TableRow key={j.id} className="cursor-pointer" onClick={() => onOpen(j.id)}>
-              <TableCell className="pl-4 font-medium">{j.title}</TableCell>
-              <TableCell>{j.customer_name || "—"}</TableCell>
-              <TableCell className="text-muted-foreground">{j.created_at.slice(0, 10)}</TableCell>
-              <TableCell>
-                <JobStatusBadge status={j.status} />
-              </TableCell>
-              <TableCell className="pr-4 text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpen(j.id);
-                  }}
-                  aria-label={`Open job ${j.title}`}
-                >
-                  Open
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Card>
+    <div className="space-y-4">
+      <ListTools
+        noun="jobs"
+        placeholder="Search title or customer…"
+        filters={JOB_FILTERS}
+        list={list}
+        summary={`${total.toLocaleString()} job${total === 1 ? "" : "s"}`}
+      />
+      {total === 0 ? (
+        <NoMatches noun="jobs" list={list} />
+      ) : (
+        <Card className="gap-0 overflow-hidden py-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Title</TableHead>
+                <TableHead>Customer</TableHead>
+                <TableHead>Created</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>
+                  <span className="sr-only">Open</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((j) => (
+                <TableRow key={j.id} className="cursor-pointer" onClick={() => onOpen(j.id)}>
+                  <TableCell className="pl-4 font-medium">{j.title}</TableCell>
+                  <TableCell>{j.customer_name || "—"}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {j.created_at.slice(0, 10)}
+                  </TableCell>
+                  <TableCell>
+                    <JobStatusBadge status={j.status} />
+                  </TableCell>
+                  <TableCell className="pr-4 text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpen(j.id);
+                      }}
+                      aria-label={`Open job ${j.title}`}
+                    >
+                      Open
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <ShowMore
+            shown={rows.length}
+            total={total}
+            noun="jobs"
+            list={list}
+            loading={q.isFetching}
+          />
+        </Card>
+      )}
+    </div>
   );
 }
 

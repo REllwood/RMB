@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { FileDown, Pencil, Plus, Repeat, Trash2 } from "lucide-react";
+import { Copy, FileDown, Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 
-import { useNav, useView } from "@/app/nav";
+import { NavIntentContext, useNav, useView } from "@/app/nav";
 import { ipc } from "@/lib/ipc";
 import { DOCUMENT_KEYS } from "@/lib/query";
 import { useIpcMutation, useIpcQuery } from "@/lib/useIpc";
-import type { InvoiceDetail, InvoiceRow, Payment } from "@/lib/types";
+import type { InvoiceDetail, InvoiceRow, Item, Payment, Settings } from "@/lib/types";
 import { minorToInput, parseMoney, useMoneyFormat } from "@/lib/money";
 import { todayLocalISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,8 @@ import {
 } from "@/components/ui/table";
 import { EmptyState, ErrorState, Loading } from "@/components/ui/states";
 import { useToast } from "@/components/ui/toast";
+import { ListTools, NoMatches, ShowMore } from "@/components/ui/list-tools";
+import { useList, type ListControls } from "@/lib/useList";
 import { DocumentForm } from "@/features/shared/DocumentForm";
 import { fromRows } from "@/features/shared/lines";
 import { invoiceStatus } from "@/features/invoices/status";
@@ -34,7 +36,7 @@ import { RecurringView } from "@/features/invoices/RecurringView";
 
 type View =
   | { mode: "list" }
-  | { mode: "create" }
+  | { mode: "create"; customerId?: number }
   | { mode: "edit"; id: number }
   | { mode: "detail"; id: number }
   | { mode: "recurring" };
@@ -45,8 +47,14 @@ function StatusBadge({ inv }: { inv: Pick<InvoiceRow, "status" | "due_date"> }) 
 }
 
 export function InvoicesPage() {
-  const [view, setView] = useView<View>((recordId) =>
-    recordId === null ? { mode: "list" } : { mode: "detail", id: recordId },
+  const intent = useContext(NavIntentContext);
+  const list = useList({ status: intent.filter, search: intent.search });
+  const [view, setView] = useView<View>((recordId, { newForCustomer }) =>
+    recordId !== null
+      ? { mode: "detail", id: recordId }
+      : newForCustomer !== undefined
+        ? { mode: "create", customerId: newForCustomer }
+        : { mode: "list" },
   );
 
   return (
@@ -72,11 +80,14 @@ export function InvoicesPage() {
         }
       />
 
-      {view.mode === "list" && <InvoiceList onOpen={(id) => setView({ mode: "detail", id })} />}
+      {view.mode === "list" && (
+        <InvoiceList list={list} onOpen={(id) => setView({ mode: "detail", id })} />
+      )}
       {view.mode === "recurring" && <RecurringView />}
       {view.mode === "create" && (
         <DocumentForm
           kind="invoice"
+          customerId={view.customerId}
           onSaved={(id) => setView({ mode: "detail", id })}
           onCancel={() => setView({ mode: "list" })}
         />
@@ -89,68 +100,114 @@ export function InvoicesPage() {
           id={view.id}
           onEdit={() => setView({ mode: "edit", id: view.id })}
           onDeleted={() => setView({ mode: "list" })}
+          onCopied={(id) => setView({ mode: "edit", id })}
         />
       )}
     </div>
   );
 }
 
-function InvoiceList({ onOpen }: { onOpen: (id: number) => void }) {
+const INVOICE_FILTERS = [
+  ["all", "All invoices"],
+  ["unpaid", "Unpaid"],
+  ["overdue", "Overdue"],
+  ["draft", "Drafts"],
+  ["paid", "Paid"],
+  ["void", "Void"],
+] as const;
+
+function InvoiceList({ list, onOpen }: { list: ListControls; onOpen: (id: number) => void }) {
   const money = useMoneyFormat();
-  const q = useIpcQuery(["invoices"], () => ipc.listInvoices());
+  const q = useIpcQuery(["invoices", list.query], () => ipc.listInvoices(list.query), true, {
+    keepPrevious: true,
+  });
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  if (!q.data || q.data.length === 0)
+  const { rows, total, owed_minor } = q.data ?? { rows: [], total: 0, owed_minor: 0 };
+  if (total === 0 && !list.narrowed)
     return (
       <EmptyState title="No invoices yet" description="Create your first invoice to get paid." />
     );
+  const count = `${total.toLocaleString()} invoice${total === 1 ? "" : "s"}`;
   return (
-    <Card className="overflow-hidden py-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="pl-4">Number</TableHead>
-            <TableHead>Customer</TableHead>
-            <TableHead>Date</TableHead>
-            <TableHead>Due</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">Total</TableHead>
-            <TableHead>
-              <span className="sr-only">Open</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {q.data.map((inv) => (
-            <TableRow key={inv.id} className="cursor-pointer" onClick={() => onOpen(inv.id)}>
-              <TableCell className="pl-4 font-medium">{inv.number ?? `Draft #${inv.id}`}</TableCell>
-              <TableCell>{inv.customer_name || "—"}</TableCell>
-              <TableCell className="text-muted-foreground">
-                {inv.issue_date ?? inv.created_at.slice(0, 10)}
-              </TableCell>
-              <TableCell className="text-muted-foreground">{inv.due_date ?? "—"}</TableCell>
-              <TableCell>
-                <StatusBadge inv={inv} />
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{money(inv.total_minor)}</TableCell>
-              <TableCell className="pr-4 text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpen(inv.id);
-                  }}
-                  aria-label={`Open invoice ${inv.number ?? `draft ${inv.id}`}`}
-                >
-                  Open
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Card>
+    <div className="space-y-4">
+      <ListTools
+        noun="invoices"
+        placeholder="Search number, customer or work…"
+        filters={INVOICE_FILTERS}
+        list={list}
+        summary={owed_minor > 0 ? `${count} · ${money(owed_minor)} owed` : count}
+      />
+      {total === 0 ? (
+        <NoMatches noun="invoices" list={list} />
+      ) : (
+        <Card className="gap-0 overflow-hidden py-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Number</TableHead>
+                <TableHead>Customer</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead>Due</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Total</TableHead>
+                <TableHead className="text-right">Owed</TableHead>
+                <TableHead>
+                  <span className="sr-only">Open</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((inv) => (
+                <TableRow key={inv.id} className="cursor-pointer" onClick={() => onOpen(inv.id)}>
+                  <TableCell className="pl-4 font-medium">
+                    {inv.number ?? `Draft #${inv.id}`}
+                  </TableCell>
+                  <TableCell>{inv.customer_name || "—"}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {inv.issue_date ?? inv.created_at.slice(0, 10)}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{inv.due_date ?? "—"}</TableCell>
+                  <TableCell>
+                    <StatusBadge inv={inv} />
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {money(inv.total_minor)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {inv.status === "issued" || inv.status === "part_paid" ? (
+                      money(inv.total_minor - inv.paid_minor)
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="pr-4 text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpen(inv.id);
+                      }}
+                      aria-label={`Open invoice ${inv.number ?? `draft ${inv.id}`}`}
+                    >
+                      Open
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <ShowMore
+            shown={rows.length}
+            total={total}
+            noun="invoices"
+            list={list}
+            loading={q.isFetching}
+          />
+        </Card>
+      )}
+    </div>
   );
 }
 
@@ -294,10 +351,12 @@ function InvoiceDetailView({
   id,
   onEdit,
   onDeleted,
+  onCopied,
 }: {
   id: number;
   onEdit: () => void;
   onDeleted: () => void;
+  onCopied: (id: number) => void;
 }) {
   const toast = useToast();
   const money = useMoneyFormat();
@@ -310,6 +369,8 @@ function InvoiceDetailView({
     () => ipc.invoicePayments(id),
     !!q.data && !isDraft,
   );
+  // Only a draft about to be issued needs to know what's in stock.
+  const itemsQ = useIpcQuery(["items", ""], () => ipc.listItems(), isDraft);
 
   const refresh = DOCUMENT_KEYS;
   const issue = useIpcMutation(() => ipc.issueInvoice(id), refresh, {
@@ -320,6 +381,9 @@ function InvoiceDetailView({
   });
   const deleteDraft = useIpcMutation(() => ipc.deleteInvoiceDraft(id), refresh, {
     successMessage: "Draft deleted",
+  });
+  const copy = useIpcMutation(() => ipc.copyInvoice(id), refresh, {
+    successMessage: "Copied to a new draft",
   });
   const pay = useIpcMutation(
     (v: { amountMinor: number; method: string; reference: string; date: string }) =>
@@ -356,6 +420,11 @@ function InvoiceDetailView({
   // Any issued invoice without recorded payments can be voided — including a zero-total one,
   // which is marked paid as soon as it is issued.
   const voidable = (payable || invoice.status === "paid") && amount_paid_minor === 0;
+
+  // Voiding hands the work back to the quote or job it came from, so it's invoiced from there again.
+  const sourced = invoice.source_job_id !== null || invoice.source_quote_id !== null;
+  const copyable = !isDraft && !(invoice.status === "void" && sourced);
+  const shortages = isDraft ? stockShortages(lines, itemsQ.data ?? []) : [];
 
   async function onExportPdf() {
     setExportingDocument(true);
@@ -492,6 +561,22 @@ function InvoiceDetailView({
               </>
             )}
             {payable && <Button onClick={() => setPaying(true)}>Record payment</Button>}
+            {copyable && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    onCopied(await copy.mutateAsync(undefined));
+                  } catch {
+                    // useIpcMutation has already shown the backend error.
+                  }
+                }}
+                loading={copy.isPending}
+                loadingLabel="Copying…"
+              >
+                <Copy className="size-4" /> Copy to new draft
+              </Button>
+            )}
             {voidable && (
               <Button variant="outline" onClick={() => setConfirm({ kind: "void" })}>
                 Void
@@ -596,7 +681,7 @@ function InvoiceDetailView({
           }
         }}
         title="Issue this invoice?"
-        description={`It gets the next number and is locked — corrections need a void + reissue. Tracked stock is decremented now.${settingsQ.data && !settingsQ.data.currency_locked ? ` This is your first invoice, so your currency (${settingsQ.data.currency}) can't be changed afterwards.` : ""}`}
+        description={issueDescription(settingsQ.data, shortages)}
         confirmLabel="Issue invoice"
         pending={issue.isPending}
       />
@@ -667,6 +752,42 @@ function removalDescription(payment: Payment | undefined): string {
   return month < todayLocalISO().slice(0, 7)
     ? `${base} It was dated ${payment.date.slice(0, 10)}, so cash reports for ${month} will change.`
     : base;
+}
+
+/** What issuing does, with anything about this invoice worth stopping for. */
+function issueDescription(
+  settings: Settings | undefined,
+  shortages: ReturnType<typeof stockShortages>,
+): string {
+  const parts = [
+    "It gets the next number and is locked — corrections need a void + reissue. Tracked stock is decremented now.",
+  ];
+  if (settings && !settings.currency_locked)
+    parts.push(
+      `This is your first invoice, so your currency (${settings.currency}) can't be changed afterwards.`,
+    );
+  for (const { name, needed, onHand } of shortages)
+    parts.push(
+      `Not enough stock of ${name}: this sells ${needed} and ${onHand} ${onHand === 1 ? "is" : "are"} on hand.`,
+    );
+  return parts.join(" ");
+}
+
+/** Tracked products this draft sells more of than is on hand (it can still be issued). */
+function stockShortages(
+  lines: InvoiceDetail["lines"],
+  items: Item[],
+): { name: string; needed: number; onHand: number }[] {
+  return items
+    .filter((item) => item.tracked)
+    .map((item) => ({
+      name: item.name,
+      onHand: item.qty_on_hand,
+      needed: lines
+        .filter((l) => l.item_id === item.id)
+        .reduce((sum, l) => sum + Number(l.quantity), 0),
+    }))
+    .filter(({ needed, onHand }) => needed > 0 && needed > onHand);
 }
 
 /** What happens to the quote or job an invoice came from when it is voided or deleted. */

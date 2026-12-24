@@ -5,7 +5,15 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { NavTargetContext } from "@/app/nav";
-import type { InvoiceDetail, InvoiceRow, Item, QuoteDetail, Settings, TaxRate } from "@/lib/types";
+import type {
+  InvoiceDetail,
+  InvoiceRow,
+  Item,
+  ListQuery,
+  QuoteDetail,
+  Settings,
+  TaxRate,
+} from "@/lib/types";
 
 /*
  * What the screens actually send to the backend when money is involved: saving, issuing, paying and
@@ -70,6 +78,7 @@ const invoice = (over: Partial<InvoiceRow> = {}, paid = 0): InvoiceDetail =>
       void_date: null,
       due_days: null,
       customer_name: "Acme",
+      paid_minor: paid,
       ...over,
     },
     lines: [
@@ -102,6 +111,7 @@ const ipc = vi.hoisted(() => {
 });
 vi.mock("@/lib/ipc", () => ({ ipc }));
 
+import { Layout } from "@/app/Layout";
 import { InvoicesPage } from "@/features/invoices/InvoicesPage";
 import { QuotesPage } from "@/features/quotes/QuotesPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -123,9 +133,9 @@ beforeEach(() => {
   ipc.listTaxRates.mockResolvedValue([gst, gstFree]);
   ipc.listItems.mockResolvedValue([tap, seeds]);
   ipc.listCustomers.mockResolvedValue([{ id: 1, name: "Acme" }]);
-  ipc.listInvoices.mockResolvedValue([]);
-  ipc.listQuotes.mockResolvedValue([]);
-  ipc.listJobs.mockResolvedValue([]);
+  ipc.listInvoices.mockResolvedValue({ rows: [], total: 0, owed_minor: 0 });
+  ipc.listQuotes.mockResolvedValue({ rows: [], total: 0 });
+  ipc.listJobs.mockResolvedValue({ rows: [], total: 0 });
   ipc.listRecurring.mockResolvedValue([]);
   ipc.invoicePayments.mockResolvedValue([]);
   ipc.getInvoice.mockResolvedValue(invoice());
@@ -254,7 +264,115 @@ describe("saving documents", () => {
   });
 });
 
+describe("finding and reusing documents", () => {
+  it("asks the database for a search and filter, and says when nothing matches", async () => {
+    ipc.listInvoices.mockImplementation(async (q: ListQuery) =>
+      q.status === "all" && !q.search
+        ? {
+            rows: [invoice({ number: "INV-0001", status: "issued" }).invoice],
+            total: 73,
+            owed_minor: 11_000,
+          }
+        : { rows: [], total: 0, owed_minor: 0 },
+    );
+    const user = renderPage(<InvoicesPage />);
+    expect(await screen.findByText(/^73 invoices · .*110\.00 owed$/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() =>
+      expect(ipc.listInvoices).toHaveBeenLastCalledWith({ search: "", status: "all", limit: 100 }),
+    );
+
+    await user.type(screen.getByLabelText("Search invoices"), "gutter");
+    await user.selectOptions(screen.getByLabelText("Show"), "Overdue");
+    expect(await screen.findByText("No invoices match")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(ipc.listInvoices).toHaveBeenLastCalledWith({
+        search: "gutter",
+        status: "overdue",
+        limit: 50,
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Clear search and filter" }));
+    expect(await screen.findByText("INV-0001")).toBeInTheDocument();
+  });
+
+  it("copies a voided invoice to a new draft and opens it for editing", async () => {
+    ipc.getInvoice.mockImplementation(async (id: number) =>
+      id === 1 ? invoice({ status: "void", number: "INV-0001" }) : invoice({ id: 2 }),
+    );
+    ipc.copyInvoice.mockResolvedValue(2);
+    const user = renderPage(<InvoicesPage />, 1);
+    await user.click(await screen.findByRole("button", { name: "Copy to new draft" }));
+    expect(ipc.copyInvoice).toHaveBeenCalledExactlyOnceWith(1);
+    expect(await screen.findByRole("heading", { name: "Edit draft invoice" })).toBeInTheDocument();
+  });
+
+  it("doesn't offer a copy when voiding returned the work to its job", async () => {
+    ipc.getInvoice.mockResolvedValue(
+      invoice({ status: "void", number: "INV-0001", source_job_id: 4 }),
+    );
+    renderPage(<InvoicesPage />, 1);
+    await screen.findByRole("button", { name: "From a job" });
+    expect(screen.queryByRole("button", { name: "Copy to new draft" })).not.toBeInTheDocument();
+  });
+
+  it("opens the invoices behind a dashboard figure", async () => {
+    ipc.dashboardSummary.mockResolvedValue({
+      outstanding_minor: 11_000,
+      draft_count: 0,
+      unpaid_count: 2,
+      overdue_count: 1,
+      paid_count: 0,
+      low_stock: [],
+    });
+    const user = renderPage(<Layout initialTheme="light" />);
+    await user.click(await screen.findByRole("button", { name: /^Overdue/ }));
+    await waitFor(() =>
+      expect(ipc.listInvoices).toHaveBeenLastCalledWith({
+        search: "",
+        status: "overdue",
+        limit: 50,
+      }),
+    );
+    expect(await screen.findByLabelText("Show")).toHaveValue("overdue");
+  });
+
+  it("starts an invoice for the customer being looked at", async () => {
+    ipc.getCustomer.mockResolvedValue({
+      id: 1,
+      name: "Acme",
+      email: "",
+      phone: "",
+      billing_address: "",
+      notes: "",
+      created_at: "2026-01-01",
+    });
+    ipc.customerHistory.mockResolvedValue({
+      quotes: [],
+      jobs: [],
+      invoices: [invoice({ status: "part_paid", number: "INV-0001" }, 4_000).invoice],
+    });
+    const user = renderPage(<Layout initialTheme="light" />);
+    await user.click(await screen.findByRole("button", { name: "Customers" }));
+    await user.click(await screen.findByRole("button", { name: "Open Acme" }));
+    expect(await screen.findByText(/owes .*70\.00/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "New invoice" }));
+    expect(await screen.findByLabelText(/^Customer/)).toHaveValue("1");
+  });
+});
+
 describe("issuing, paying and voiding", () => {
+  it("warns when an invoice sells more than is in stock", async () => {
+    ipc.listItems.mockResolvedValue([item({ qty_on_hand: 0 })]);
+    const user = renderPage(<InvoicesPage />, 1);
+    await user.click(await screen.findByRole("button", { name: "Issue invoice" }));
+    await waitFor(() =>
+      expect(dialog("Issue this invoice?")).toHaveAccessibleDescription(
+        /Not enough stock of Tap: this sells 1 and 0 are on hand/,
+      ),
+    );
+  });
+
   it("warns that the first invoice fixes the currency, then issues once confirmed", async () => {
     const user = renderPage(<InvoicesPage />, 1);
     await user.click(await screen.findByRole("button", { name: "Issue invoice" }));
@@ -330,6 +448,8 @@ describe("issuing, paying and voiding", () => {
         created_at: "2026-12-01",
         customer_name: "Acme",
         converted_invoice_number: null,
+        converted_job_id: null,
+        converted_job_title: null,
       },
       lines: [],
       tax_summary: "[]",

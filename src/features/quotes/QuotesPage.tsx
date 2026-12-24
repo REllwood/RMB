@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { FileDown, Hammer, Pencil, Plus, Receipt, Trash2 } from "lucide-react";
+import { Copy, FileDown, Hammer, Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 
-import { useNav, useView } from "@/app/nav";
+import { NavIntentContext, useNav, useView } from "@/app/nav";
 import { ipc } from "@/lib/ipc";
 import { DOCUMENT_KEYS } from "@/lib/query";
 import { useIpcMutation, useIpcQuery } from "@/lib/useIpc";
@@ -24,12 +24,14 @@ import {
 } from "@/components/ui/table";
 import { EmptyState, ErrorState, Loading } from "@/components/ui/states";
 import { useToast } from "@/components/ui/toast";
+import { ListTools, NoMatches, ShowMore } from "@/components/ui/list-tools";
+import { useList, type ListControls } from "@/lib/useList";
 import { DocumentForm } from "@/features/shared/DocumentForm";
 import { fromRows } from "@/features/shared/lines";
 
 type View =
   | { mode: "list" }
-  | { mode: "create" }
+  | { mode: "create"; customerId?: number }
   | { mode: "edit"; id: number }
   | { mode: "detail"; id: number };
 
@@ -59,8 +61,14 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export function QuotesPage() {
-  const [view, setView] = useView<View>((recordId) =>
-    recordId === null ? { mode: "list" } : { mode: "detail", id: recordId },
+  const intent = useContext(NavIntentContext);
+  const list = useList({ status: intent.filter, search: intent.search });
+  const [view, setView] = useView<View>((recordId, { newForCustomer }) =>
+    recordId !== null
+      ? { mode: "detail", id: recordId }
+      : newForCustomer !== undefined
+        ? { mode: "create", customerId: newForCustomer }
+        : { mode: "list" },
   );
   return (
     <div className="space-y-6">
@@ -79,10 +87,13 @@ export function QuotesPage() {
           )
         }
       />
-      {view.mode === "list" && <QuoteList onOpen={(id) => setView({ mode: "detail", id })} />}
+      {view.mode === "list" && (
+        <QuoteList list={list} onOpen={(id) => setView({ mode: "detail", id })} />
+      )}
       {view.mode === "create" && (
         <DocumentForm
           kind="quote"
+          customerId={view.customerId}
           onSaved={(id) => setView({ mode: "detail", id })}
           onCancel={() => setView({ mode: "list" })}
         />
@@ -95,18 +106,32 @@ export function QuotesPage() {
           id={view.id}
           onEdit={() => setView({ mode: "edit", id: view.id })}
           onDeleted={() => setView({ mode: "list" })}
+          onCopied={(id) => setView({ mode: "edit", id })}
         />
       )}
     </div>
   );
 }
 
-function QuoteList({ onOpen }: { onOpen: (id: number) => void }) {
+const QUOTE_FILTERS = [
+  ["all", "All quotes"],
+  ["draft", "Drafts"],
+  ["sent", "Sent"],
+  ["accepted", "Accepted"],
+  ["converted", "Converted"],
+  ["declined", "Declined"],
+  ["expired", "Expired"],
+] as const;
+
+function QuoteList({ list, onOpen }: { list: ListControls; onOpen: (id: number) => void }) {
   const money = useMoneyFormat();
-  const q = useIpcQuery(["quotes"], () => ipc.listQuotes());
+  const q = useIpcQuery(["quotes", list.query], () => ipc.listQuotes(list.query), true, {
+    keepPrevious: true,
+  });
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  if (!q.data || q.data.length === 0)
+  const { rows, total } = q.data ?? { rows: [], total: 0 };
+  if (total === 0 && !list.narrowed)
     return (
       <EmptyState
         title="No quotes yet"
@@ -114,49 +139,73 @@ function QuoteList({ onOpen }: { onOpen: (id: number) => void }) {
       />
     );
   return (
-    <Card className="overflow-hidden py-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="pl-4">Number</TableHead>
-            <TableHead>Customer</TableHead>
-            <TableHead>Valid until</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">Total</TableHead>
-            <TableHead>
-              <span className="sr-only">Open</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {q.data.map((row) => (
-            <TableRow key={row.id} className="cursor-pointer" onClick={() => onOpen(row.id)}>
-              <TableCell className="pl-4 font-medium">{row.number ?? `#${row.id}`}</TableCell>
-              <TableCell>{row.customer_name || "—"}</TableCell>
-              <TableCell className="text-muted-foreground">{row.valid_until ?? "—"}</TableCell>
-              <TableCell>
-                <StatusBadge status={row.status} />
-                {pastValidity(row) && <span className="sr-only">, past its valid-until date</span>}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{money(row.total_minor)}</TableCell>
-              <TableCell className="pr-4 text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpen(row.id);
-                  }}
-                  aria-label={`Open quote ${row.number ?? row.id}`}
-                >
-                  Open
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Card>
+    <div className="space-y-4">
+      <ListTools
+        noun="quotes"
+        placeholder="Search number, customer or work…"
+        filters={QUOTE_FILTERS}
+        list={list}
+        summary={`${total.toLocaleString()} quote${total === 1 ? "" : "s"}`}
+      />
+      {total === 0 ? (
+        <NoMatches noun="quotes" list={list} />
+      ) : (
+        <Card className="gap-0 overflow-hidden py-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Number</TableHead>
+                <TableHead>Customer</TableHead>
+                <TableHead>Valid until</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Total</TableHead>
+                <TableHead>
+                  <span className="sr-only">Open</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow key={row.id} className="cursor-pointer" onClick={() => onOpen(row.id)}>
+                  <TableCell className="pl-4 font-medium">{row.number ?? `#${row.id}`}</TableCell>
+                  <TableCell>{row.customer_name || "—"}</TableCell>
+                  <TableCell className="text-muted-foreground">{row.valid_until ?? "—"}</TableCell>
+                  <TableCell>
+                    <StatusBadge status={row.status} />
+                    {pastValidity(row) && (
+                      <span className="sr-only">, past its valid-until date</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {money(row.total_minor)}
+                  </TableCell>
+                  <TableCell className="pr-4 text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpen(row.id);
+                      }}
+                      aria-label={`Open quote ${row.number ?? row.id}`}
+                    >
+                      Open
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <ShowMore
+            shown={rows.length}
+            total={total}
+            noun="quotes"
+            list={list}
+            loading={q.isFetching}
+          />
+        </Card>
+      )}
+    </div>
   );
 }
 
@@ -192,16 +241,17 @@ function QuoteDetailView({
   id,
   onEdit,
   onDeleted,
+  onCopied,
 }: {
   id: number;
   onEdit: () => void;
   onDeleted: () => void;
+  onCopied: (id: number) => void;
 }) {
   const toast = useToast();
   const money = useMoneyFormat();
   const goTo = useNav();
   const q = useIpcQuery(["quote", id], () => ipc.getQuote(id));
-  const jobsQ = useIpcQuery(["jobs"], () => ipc.listJobs());
   const refresh = DOCUMENT_KEYS;
   const setStatus = useIpcMutation((s: string) => ipc.setQuoteStatus(id, s), refresh);
   const convert = useIpcMutation(() => ipc.convertQuoteToInvoice(id), refresh, {
@@ -209,6 +259,9 @@ function QuoteDetailView({
   });
   const toJob = useIpcMutation(() => ipc.convertQuoteToJob(id), refresh, {
     successMessage: "Job created",
+  });
+  const copy = useIpcMutation(() => ipc.copyQuote(id), refresh, {
+    successMessage: "Copied to a new draft",
   });
   const deleteQuote = useIpcMutation(() => ipc.deleteQuote(id), refresh, {
     successMessage: "Quote deleted",
@@ -222,7 +275,6 @@ function QuoteDetailView({
   if (!q.data) return <EmptyState title="Quote not found" />;
 
   const { quote, lines } = q.data;
-  const linkedJob = (jobsQ.data ?? []).find((j) => j.source_quote_id === quote.id);
   const deletable =
     quote.status === "draft" || quote.status === "declined" || quote.status === "expired";
 
@@ -365,6 +417,22 @@ function QuoteDetailView({
               </Button>
             </>
           )}
+          {quote.status !== "draft" && (
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  onCopied(await copy.mutateAsync(undefined));
+                } catch {
+                  // useIpcMutation has already shown the backend error.
+                }
+              }}
+              loading={copy.isPending}
+              loadingLabel="Copying…"
+            >
+              <Copy className="size-4" /> Copy to new draft
+            </Button>
+          )}
           {deletable && (
             <Button
               variant="ghost"
@@ -385,9 +453,9 @@ function QuoteDetailView({
               {quote.converted_invoice_number ?? `(draft #${quote.converted_invoice_id})`}
             </Button>
           )}
-          {linkedJob && (
-            <Button variant="link" onClick={() => goTo("jobs", linkedJob.id)}>
-              Converted to job: {linkedJob.title}
+          {quote.converted_job_id !== null && (
+            <Button variant="link" onClick={() => goTo("jobs", quote.converted_job_id)}>
+              Converted to job: {quote.converted_job_title}
             </Button>
           )}
         </div>

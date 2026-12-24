@@ -4,13 +4,14 @@ use rmb_data::db::Db;
 use rmb_data::repos::jobs::{
     self as repo, Job, JobDetail, JobInput, JobMaterialInput, TimeEntryInput,
 };
+use rmb_data::repos::{ListQuery, Page};
 use tauri::State;
 
 use crate::error::AppError;
 
 #[tauri::command]
-pub async fn list_jobs(db: State<'_, Db>) -> Result<Vec<Job>, AppError> {
-    Ok(repo::list(&db).await?)
+pub async fn list_jobs(db: State<'_, Db>, query: ListQuery) -> Result<Page<Job>, AppError> {
+    Ok(repo::list(&db, &query).await?)
 }
 
 #[tauri::command]

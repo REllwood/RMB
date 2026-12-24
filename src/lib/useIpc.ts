@@ -1,10 +1,23 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useToast } from "@/components/ui/toast";
 
-/** Query wrapper around an IPC call. */
-export function useIpcQuery<T>(key: unknown[], fn: () => Promise<T>, enabled = true) {
-  return useQuery({ queryKey: key, queryFn: fn, enabled });
+/**
+ * Query wrapper around an IPC call. `keepPrevious` keeps showing the last result while a new key loads,
+ * so a list doesn't blink away with every letter typed into its search box.
+ */
+export function useIpcQuery<T>(
+  key: unknown[],
+  fn: () => Promise<T>,
+  enabled = true,
+  { keepPrevious = false } = {},
+) {
+  return useQuery({
+    queryKey: key,
+    queryFn: fn,
+    enabled,
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+  });
 }
 
 /** Mutation wrapper: surfaces backend errors as toasts and invalidates keys on success. */
