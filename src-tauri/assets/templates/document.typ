@@ -6,7 +6,7 @@
 
 #set document(title: d.title, date: none)
 #set page(
-  paper: "a4",
+  paper: d.at("paper", default: "a4"),
   margin: 2cm,
   footer: context [
     #set text(8pt, fill: luma(120))
@@ -73,6 +73,14 @@
     ),
   ),
 )
+
+#if d.at("how_to_pay", default: "") != "" [
+  #v(1.2em)
+  #block(breakable: false)[
+    #text(weight: "bold")[How to pay] #linebreak()
+    #d.how_to_pay.split("\n").map(l => [#l]).join(linebreak())
+  ]
+]
 
 #if d.at("notes", default: "") != "" [
   #v(1.2em)

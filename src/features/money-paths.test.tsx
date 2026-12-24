@@ -462,6 +462,41 @@ describe("issuing, paying and voiding", () => {
 });
 
 describe("business setup", () => {
+  it("saves payment details and carries numbering on from another system", async () => {
+    ipc.getSettings.mockResolvedValue({
+      ...settings,
+      address: "",
+      email: "",
+      phone: "",
+      logo_path: null,
+      tax_label: "ABN",
+      tax_number: "",
+      prices_tax_inclusive: false,
+      invoice_prefix: "INV-",
+      invoice_next_seq: 1,
+      quote_prefix: "Q-",
+      quote_next_seq: 1,
+      number_pad: 4,
+      payment_details: "",
+      paper_size: "auto",
+    });
+    ipc.listTaxRates.mockResolvedValue([]);
+    ipc.listArchivedTaxRates.mockResolvedValue([]);
+    const user = renderPage(<SettingsPage />);
+    await user.type(await screen.findByLabelText("Payment details"), "BSB 000-000");
+    const next = screen.getByLabelText("Next invoice number");
+    await user.clear(next);
+    expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled();
+    await user.type(next, "1044");
+    expect(screen.getByText(/Next invoice: INV-1044/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(ipc.updateSettings).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ payment_details: "BSB 000-000" }),
+    );
+    // Only the number that was changed is sent.
+    await waitFor(() => expect(ipc.setNextNumber).toHaveBeenCalledExactlyOnceWith("invoice", 1044));
+  });
+
   it("keeps the preset's currency when the settings form is saved afterwards", async () => {
     const usd = {
       ...settings,
@@ -479,6 +514,8 @@ describe("business setup", () => {
       quote_next_seq: 1,
       number_pad: 4,
       default_tax_rate_id: null,
+      payment_details: "",
+      paper_size: "auto",
     } as Settings;
     ipc.getSettings.mockResolvedValue(usd);
     ipc.listTaxRates.mockResolvedValue([]);

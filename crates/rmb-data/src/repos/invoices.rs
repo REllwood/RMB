@@ -599,10 +599,11 @@ pub async fn issue(db: &Db, id: i64) -> Result<(), DataError> {
             String,
             String,
             Option<i64>,
+            String,
         ),
     >(
         "SELECT business_name, address, email, phone, logo_path, tax_label, tax_number, currency, \
-         logo_asset_id \
+         logo_asset_id, payment_details \
          FROM settings WHERE id = 1",
     )
     .fetch_one(&mut *tx)
@@ -615,6 +616,7 @@ pub async fn issue(db: &Db, id: i64) -> Result<(), DataError> {
     let business_snapshot = serde_json::json!({
         "name": biz.0, "address": biz.1, "email": biz.2, "phone": biz.3,
         "logo_path": biz.4, "tax_label": biz.5, "tax_number": biz.6, "currency": biz.7,
+        "payment_details": biz.9,
     })
     .to_string();
     let cust = sqlx::query_as::<_, (String, String, String, String)>(
@@ -992,6 +994,7 @@ mod tests {
         original_settings.currency = "AUD".into();
         original_settings.tax_label = "GST".into();
         original_settings.tax_number = "ABN-ORIGINAL".into();
+        original_settings.payment_details = "BSB 000-000".into();
         settings::update(&pool, &original_settings).await?;
         settings::set_logo_asset(
             &pool,
@@ -1029,6 +1032,7 @@ mod tests {
         let mut changed_settings = settings::get(&pool).await?;
         changed_settings.business_name = "Renamed business".into();
         changed_settings.tax_number = "NEW-NUMBER".into();
+        changed_settings.payment_details = "BSB 999-999".into();
         settings::update(&pool, &changed_settings).await?;
         // The currency is locked once invoices are issued; older builds allowed changing it.
         assert!(settings::update(
@@ -1078,6 +1082,7 @@ mod tests {
         assert_eq!(business["name"], "Original business");
         assert_eq!(business["currency"], "AUD");
         assert_eq!(business["tax_number"], "ABN-ORIGINAL");
+        assert_eq!(business["payment_details"], "BSB 000-000");
         assert_eq!(customer_snapshot["name"], "Acme");
         assert_eq!(
             detail.business_logo_data.as_deref(),

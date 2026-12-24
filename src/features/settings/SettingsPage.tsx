@@ -54,7 +54,17 @@ function businessFields(s: Settings): string {
     s.quote_prefix,
     s.number_pad,
     s.default_due_days,
+    s.payment_details,
+    s.paper_size,
   ]);
+}
+
+const parseSequence = (text: string) => parseWholeNumber(text, { min: 1, max: 999_999_999 });
+
+function sequenceError(text: string | null): string | undefined {
+  return text !== null && parseSequence(text) === null
+    ? "Enter a whole number from 1 to 999,999,999"
+    : undefined;
 }
 
 export function SettingsPage() {
@@ -72,6 +82,10 @@ export function SettingsPage() {
   }, [settingsQ.data]);
 
   const saveMut = useIpcMutation((v: Settings) => ipc.updateSettings(v), [["settings"]]);
+  const numberMut = useIpcMutation(
+    (v: { document: "invoice" | "quote"; next: number }) => ipc.setNextNumber(v.document, v.next),
+    [["settings"]],
+  );
   const setLogoMut = useIpcMutation((src: string) => ipc.setLogo(src), [["settings"]], {
     successMessage: "Logo updated — it now appears on your PDFs",
   });
@@ -121,6 +135,9 @@ export function SettingsPage() {
   const [taxInclusive, setTaxInclusive] = useState<boolean | null>(null);
   const [padText, setPadText] = useState<string | null>(null);
   const [termsText, setTermsText] = useState<string | null>(null);
+  // Next document numbers, only once edited; issuing moves the saved ones on.
+  const [nextInvoice, setNextInvoice] = useState<string | null>(null);
+  const [nextQuote, setNextQuote] = useState<string | null>(null);
   const [taxDraft, setTaxDraft] = useState<TaxDraft | null>(null);
   const [presetCountry, setPresetCountry] = useState("");
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
@@ -136,6 +153,8 @@ export function SettingsPage() {
       businessFields(form) !== businessFields(settingsQ.data)) ||
       padText !== null ||
       termsText !== null ||
+      nextInvoice !== null ||
+      nextQuote !== null ||
       taxName.trim() !== "" ||
       taxPct.trim() !== "",
   );
@@ -155,6 +174,10 @@ export function SettingsPage() {
       ? "Enter a whole number of days from 0 to 3,650, or leave blank"
       : undefined;
 
+  const nextInvoiceError = sequenceError(nextInvoice);
+  const nextQuoteError = sequenceError(nextQuote);
+  const formInvalid = Boolean(padError || termsError || nextInvoiceError || nextQuoteError);
+
   function set<K extends keyof Settings>(key: K, value: Settings[K]) {
     setForm((f) => (f ? { ...f, [key]: value } : f));
   }
@@ -169,8 +192,16 @@ export function SettingsPage() {
         ...form,
         default_tax_rate_id: settingsQ.data?.default_tax_rate_id ?? null,
       });
+      const invoiceNumber = nextInvoice === null ? null : parseSequence(nextInvoice);
+      if (invoiceNumber !== null)
+        await numberMut.mutateAsync({ document: "invoice", next: invoiceNumber });
+      const quoteNumber = nextQuote === null ? null : parseSequence(nextQuote);
+      if (quoteNumber !== null)
+        await numberMut.mutateAsync({ document: "quote", next: quoteNumber });
       setPadText(null);
       setTermsText(null);
+      setNextInvoice(null);
+      setNextQuote(null);
       // Show what was stored (e.g. trimmed prefixes), which also clears the unsaved state.
       const saved = await settingsQ.refetch();
       if (saved.data) setForm(saved.data);
@@ -347,7 +378,7 @@ export function SettingsPage() {
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            if (!saveMut.isPending && !padError && !termsError) void onSave();
+            if (!saveMut.isPending && !formInvalid) void onSave();
           }}
         >
           <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -440,6 +471,32 @@ export function SettingsPage() {
               )}
             </Field>
             <Field
+              label="Payment details"
+              hint="Printed as “How to pay” on invoices, e.g. your bank account. The invoice number is added as the reference."
+            >
+              {(p) => (
+                <Textarea
+                  {...p}
+                  placeholder={"Bank transfer\nBSB 000-000\nAccount 1234 5678"}
+                  value={form.payment_details}
+                  onChange={(e) => set("payment_details", e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Paper size" hint="Automatic is US Letter for USD and CAD, otherwise A4.">
+              {(p) => (
+                <Select
+                  {...p}
+                  value={form.paper_size}
+                  onChange={(e) => set("paper_size", e.target.value)}
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="a4">A4</option>
+                  <option value="letter">US Letter</option>
+                </Select>
+              )}
+            </Field>
+            <Field
               label="Tax number label"
               hint="Shown before your tax number, e.g. ABN or VAT No."
             >
@@ -479,12 +536,38 @@ export function SettingsPage() {
               )}
             </Field>
             <Field
+              label="Next invoice number"
+              hint="Change it to carry on from another system. It can't go back over used numbers."
+              error={nextInvoiceError}
+            >
+              {(p) => (
+                <Input
+                  {...p}
+                  inputMode="numeric"
+                  className="w-32"
+                  value={nextInvoice ?? String(form.invoice_next_seq)}
+                  onChange={(e) => setNextInvoice(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Next quote number" error={nextQuoteError}>
+              {(p) => (
+                <Input
+                  {...p}
+                  inputMode="numeric"
+                  className="w-32"
+                  value={nextQuote ?? String(form.quote_next_seq)}
+                  onChange={(e) => setNextQuote(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field
               label="Number padding"
               error={padError}
               hint={
                 padError
                   ? undefined
-                  : `Digits after the prefix. Next invoice: ${formatNumberPreview(form.invoice_prefix, form.invoice_next_seq, form.number_pad)}`
+                  : `Digits after the prefix. Next invoice: ${formatNumberPreview(form.invoice_prefix, (nextInvoice !== null && parseSequence(nextInvoice)) || form.invoice_next_seq, form.number_pad)}`
               }
             >
               {(p) => (
@@ -545,7 +628,7 @@ export function SettingsPage() {
           <CardContent className="flex items-center gap-3 border-t pt-4">
             <Button
               type="submit"
-              disabled={Boolean(padError || termsError)}
+              disabled={formInvalid}
               loading={saveMut.isPending}
               loadingLabel="Saving…"
             >

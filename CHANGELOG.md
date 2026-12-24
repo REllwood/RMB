@@ -32,6 +32,11 @@ First release candidate of the v1 core.
 - Reports: tax collected per rate for any period, sales by month, and top customers, with preset and
   custom date ranges.
 - CSV exports for invoices, payments, and customers.
+- Payment details (such as a bank account) in Settings, printed as "How to pay" on invoices with a
+  balance owing, with the invoice number as the reference. They are frozen when an invoice is issued.
+- The next invoice and quote numbers can be set, to carry on from another system. Once numbers have
+  been given out they can only move forward.
+- PDFs are laid out for US Letter or A4, following the currency unless chosen.
 - PDF export for invoices, quotes, and payment receipts, generated offline from an embedded template.
   Text the embedded fonts can't draw (such as Japanese or Thai) uses fonts installed on the computer,
   and any character still without one is named instead of silently printing as a box.

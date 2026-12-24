@@ -20,6 +20,10 @@ export interface Settings {
   default_tax_rate_id: number | null;
   /** Payment terms for new drafts without a due date (days after issue); null for none. */
   default_due_days: number | null;
+  /** How to pay, printed on invoices with a balance owing. */
+  payment_details: string;
+  /** "a4", "letter", or "auto" to follow the currency. */
+  paper_size: string;
   /** Read-only: an invoice has been issued, so the currency can no longer change. */
   currency_locked: boolean;
 }

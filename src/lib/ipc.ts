@@ -52,6 +52,8 @@ export const ipc = {
   // settings + tax
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (value: Settings) => invoke<void>("update_settings", { value }),
+  setNextNumber: (document: "invoice" | "quote", next: number) =>
+    invoke<void>("set_next_number", { document, next }),
   listTaxRates: () => invoke<TaxRate[]>("list_tax_rates"),
   createTaxRate: (name: string, ratePpm: number, inclusive: boolean) =>
     invoke<number>("create_tax_rate", { name, ratePpm, inclusive }),

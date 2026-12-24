@@ -70,6 +70,8 @@ struct BusinessSnapshot {
     tax_number: String,
     #[serde(default)]
     currency: Option<String>,
+    #[serde(default)]
+    payment_details: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +111,7 @@ struct InvoiceIdentity {
     logo: Option<(Vec<u8>, String)>,
     /// A tax number is shown, so the document is a tax invoice.
     tax_registered: bool,
+    payment_details: String,
 }
 
 /// Issued documents use their frozen identity/currency snapshots. Drafts and older invoices that
@@ -126,7 +129,7 @@ fn invoice_identity(
     let frozen_customer =
         customer_snapshot.and_then(|raw| serde_json::from_str::<CustomerSnapshot>(raw).ok());
 
-    let (business_name, lines, currency, logo, tax_registered) = match business {
+    let (business_name, lines, currency, logo, tax_registered, payment_details) = match business {
         Some(b) => {
             let currency = b
                 .currency
@@ -136,7 +139,7 @@ fn invoice_identity(
                 business_lines_from(&b.address, &b.email, &b.phone, &b.tax_label, &b.tax_number);
             let logo = frozen_logo.or_else(|| load_logo_path(b.logo_path.as_deref()));
             let registered = !b.tax_number.trim().is_empty();
-            (b.name, lines, currency, logo, registered)
+            (b.name, lines, currency, logo, registered, b.payment_details)
         }
         None => (
             current.business_name.clone(),
@@ -144,6 +147,7 @@ fn invoice_identity(
             current.currency.clone(),
             current_logo.or_else(|| load_logo_path(current.logo_path.as_deref())),
             !current.tax_number.trim().is_empty(),
+            current.payment_details.clone(),
         ),
     };
 
@@ -168,6 +172,28 @@ fn invoice_identity(
         currency,
         logo,
         tax_registered,
+        payment_details,
+    }
+}
+
+/// The Typst paper name for a document in `currency`.
+fn paper(settings: &Settings, currency: &str) -> &'static str {
+    match settings.paper_size.as_str() {
+        "a4" => "a4",
+        "letter" => "us-letter",
+        _ if matches!(currency, "USD" | "CAD") => "us-letter",
+        _ => "a4",
+    }
+}
+
+/// How to pay, while there is something to pay: the business's details and the number to quote.
+fn how_to_pay(details: &str, number: Option<&str>, status: &str, owed: i64) -> String {
+    if details.trim().is_empty() || status == "void" || owed <= 0 {
+        return String::new();
+    }
+    match number {
+        Some(number) => format!("{}\nReference: {number}", details.trim()),
+        None => details.trim().to_owned(),
     }
 }
 
@@ -451,7 +477,14 @@ pub async fn export_invoice_pdf(
 
     let data = json!({
         "title": format!("Invoice {number}"),
+        "paper": paper(&s, cur),
         "kind": kind,
+        "how_to_pay": how_to_pay(
+            &identity.payment_details,
+            detail.invoice.number.as_deref(),
+            status,
+            owed,
+        ),
         "banner": banner,
         "business_name": identity.business_name,
         "business_lines": identity.business_lines,
@@ -554,6 +587,7 @@ pub async fn export_receipt_pdf(
 
     let data = json!({
         "title": format!("Receipt — {number}"),
+        "paper": paper(&s, cur),
         "kind": "RECEIPT",
         "business_name": identity.business_name,
         "business_lines": identity.business_lines,
@@ -635,6 +669,7 @@ pub async fn export_quote_pdf(
 
     let data = json!({
         "title": format!("Quote {number}"),
+        "paper": paper(&s, cur),
         "kind": "QUOTE",
         "banner": banner,
         "business_name": s.business_name,
@@ -674,6 +709,8 @@ mod tests {
             number_pad: 4,
             default_tax_rate_id: None,
             default_due_days: None,
+            payment_details: "New bank".into(),
+            paper_size: "auto".into(),
             currency_locked: false,
         }
     }
@@ -709,6 +746,10 @@ mod tests {
         );
         assert_eq!(identity.business_name, "Original business");
         assert_eq!(identity.currency, "AUD");
+        assert_eq!(
+            identity.payment_details, "",
+            "an invoice issued before there were payment details doesn't gain today's"
+        );
         assert!(identity
             .business_lines
             .iter()
@@ -870,10 +911,40 @@ mod tests {
             "columns": ["Description", "Qty", "Unit price (ex. tax)", "Tax rate", "Amount (ex. tax)"],
             "lines": [["Labour", "2", "£50.00", "20%", "£100.00"]],
             "totals": [["Subtotal", "£100.00"], ["Total", "£120.00"]],
+            "how_to_pay": "BSB 000-000\nReference: INV-0001",
+            "paper": "us-letter",
             "notes": "Line one\nLine two #not-markup $x$",
         })
         .to_string();
         assert!(pdf::render(&data, None).unwrap().bytes.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn payment_details_show_only_while_something_is_owed() {
+        let bank = "BSB 000-000\nAcct 1234\n";
+        assert_eq!(
+            how_to_pay(bank, Some("INV-0007"), "issued", 100),
+            "BSB 000-000\nAcct 1234\nReference: INV-0007"
+        );
+        assert_eq!(
+            how_to_pay(bank, None, "draft", 100),
+            "BSB 000-000\nAcct 1234"
+        );
+        assert_eq!(how_to_pay(bank, Some("INV-0007"), "paid", 0), "");
+        assert_eq!(how_to_pay(bank, Some("INV-0007"), "void", 100), "");
+        assert_eq!(how_to_pay(" ", Some("INV-0007"), "issued", 100), "");
+    }
+
+    #[test]
+    fn paper_follows_the_currency_unless_chosen() {
+        let mut s = current_settings();
+        assert_eq!(paper(&s, "USD"), "us-letter");
+        assert_eq!(paper(&s, "CAD"), "us-letter");
+        assert_eq!(paper(&s, "AUD"), "a4");
+        s.paper_size = "letter".into();
+        assert_eq!(paper(&s, "AUD"), "us-letter");
+        s.paper_size = "a4".into();
+        assert_eq!(paper(&s, "USD"), "a4");
     }
 
     #[test]

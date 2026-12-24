@@ -41,7 +41,8 @@ one part of this. RMB is an attempt to cover the whole loop in a single app you 
   CSV exports of invoices, payments, and customers for your accountant. A void is reported in the
   period it happens, so a period you've already reported never changes. These are operational reports,
   not tax filing or accounting advice.
-- **PDF export** — branded invoice, quote, and receipt PDFs, generated offline and identical on every OS.
+- **PDF export** — branded invoice, quote, and receipt PDFs, generated offline, on A4 or US Letter.
+  Unpaid invoices print how to pay you, with the invoice number as the reference.
 - **Dashboard** — money owed, overdue count, invoice counts, low stock, and recent activity.
 - **Backup & restore** — your data is a single SQLite file. RMB backs it up automatically on every
   launch (the latest 7, plus one a day for a month), before every upgrade and before every restore.
