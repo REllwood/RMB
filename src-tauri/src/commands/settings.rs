@@ -1,7 +1,7 @@
 //! Settings + tax-rate commands.
 
 use rmb_data::db::Db;
-use rmb_data::repos::settings::{self, PresetOutcome, Settings, TaxRateRow};
+use rmb_data::repos::settings::{self, NumberedDocument, PresetOutcome, Settings, TaxRateRow};
 use tauri::State;
 
 use crate::error::AppError;
@@ -18,6 +18,17 @@ pub async fn get_settings(db: State<'_, Db>) -> Result<Settings, AppError> {
 #[tauri::command]
 pub async fn update_settings(db: State<'_, Db>, value: Settings) -> Result<(), AppError> {
     settings::update(&db, &value).await?;
+    Ok(())
+}
+
+/// Set the next invoice or quote number, to carry on from another system.
+#[tauri::command]
+pub async fn set_next_number(
+    db: State<'_, Db>,
+    document: NumberedDocument,
+    next: i64,
+) -> Result<(), AppError> {
+    settings::set_next_number(&db, document, next).await?;
     Ok(())
 }
 

@@ -86,6 +86,7 @@ pub fn run() {
             // settings + tax
             commands::settings::get_settings,
             commands::settings::update_settings,
+            commands::settings::set_next_number,
             commands::settings::list_tax_rates,
             commands::settings::create_tax_rate,
             commands::settings::update_tax_rate,

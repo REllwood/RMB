@@ -34,10 +34,20 @@ pub struct Settings {
     /// Payment terms for new drafts without a due date: due this many days after issue.
     #[serde(default)]
     pub default_due_days: Option<i64>,
+    /// How to pay (bank details and the like), printed on invoices with a balance owing.
+    #[serde(default)]
+    pub payment_details: String,
+    /// `a4`, `letter`, or `auto` to follow the currency.
+    #[serde(default = "auto_paper")]
+    pub paper_size: String,
     /// Read-only: true once an invoice has been issued, after which the currency can't change
     /// (issued invoices and every total are in that currency).
     #[serde(default)]
     pub currency_locked: bool,
+}
+
+fn auto_paper() -> String {
+    "auto".into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +60,7 @@ pub async fn get(db: &Db) -> Result<Settings, DataError> {
     Ok(sqlx::query_as::<_, Settings>(
         "SELECT business_name, address, email, phone, logo_path, currency, tax_label, tax_number, \
          prices_tax_inclusive, invoice_prefix, invoice_next_seq, quote_prefix, quote_next_seq, \
-         number_pad, default_tax_rate_id, default_due_days, \
+         number_pad, default_tax_rate_id, default_due_days, payment_details, paper_size, \
          EXISTS(SELECT 1 FROM invoice WHERE status <> 'draft') AS currency_locked \
          FROM settings WHERE id = 1",
     )
@@ -105,6 +115,12 @@ pub async fn update(db: &Db, s: &Settings) -> Result<(), DataError> {
             "default payment terms must be between 0 and 3,650 days".into(),
         ));
     }
+    let payment_details = validate_text("payment details", &s.payment_details, 2_000)?;
+    if !matches!(s.paper_size.as_str(), "auto" | "a4" | "letter") {
+        return Err(DataError::Other(
+            "paper size must be A4, US Letter or automatic".into(),
+        ));
+    }
     if let Some(tax_id) = s.default_tax_rate_id {
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM tax_rate WHERE id = ? AND archived = 0)",
@@ -134,7 +150,8 @@ pub async fn update(db: &Db, s: &Settings) -> Result<(), DataError> {
     let result = sqlx::query(
         "UPDATE settings SET business_name=?, address=?, email=?, phone=?, currency=?, \
          tax_label=?, tax_number=?, prices_tax_inclusive=?, invoice_prefix=?, quote_prefix=?, \
-         number_pad=?, default_tax_rate_id=?, default_due_days=? WHERE id = 1",
+         number_pad=?, default_tax_rate_id=?, default_due_days=?, payment_details=?, paper_size=? \
+         WHERE id = 1",
     )
     .bind(business_name)
     .bind(address)
@@ -149,11 +166,62 @@ pub async fn update(db: &Db, s: &Settings) -> Result<(), DataError> {
     .bind(s.number_pad)
     .bind(s.default_tax_rate_id)
     .bind(s.default_due_days)
+    .bind(payment_details)
+    .bind(&s.paper_size)
     .execute(db)
     .await?;
     if result.rows_affected() != 1 {
         return Err(DataError::Other("business settings were not found".into()));
     }
+    Ok(())
+}
+
+/// A kind of document with its own number sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberedDocument {
+    Invoice,
+    Quote,
+}
+
+/// Highest sequence number that can be set; far beyond any small business, and safe to pad.
+const MAX_SEQUENCE: i64 = 999_999_999;
+
+/// Choose the next document number, to carry on from another system. Once numbers have been given
+/// out it can only move forward, because the earlier ones are already on documents.
+pub async fn set_next_number(
+    db: &Db,
+    document: NumberedDocument,
+    next: i64,
+) -> Result<(), DataError> {
+    if !(1..=MAX_SEQUENCE).contains(&next) {
+        return Err(DataError::Other(
+            "the next number must be between 1 and 999,999,999".into(),
+        ));
+    }
+    let (read, write, name) = match document {
+        NumberedDocument::Invoice => (
+            "SELECT invoice_next_seq, EXISTS(SELECT 1 FROM invoice WHERE number IS NOT NULL) \
+             FROM settings WHERE id = 1",
+            "UPDATE settings SET invoice_next_seq = ? WHERE id = 1",
+            "invoice",
+        ),
+        NumberedDocument::Quote => (
+            "SELECT quote_next_seq, EXISTS(SELECT 1 FROM quote WHERE number IS NOT NULL) \
+             FROM settings WHERE id = 1",
+            "UPDATE settings SET quote_next_seq = ? WHERE id = 1",
+            "quote",
+        ),
+    };
+    let mut tx = begin_write(db).await?;
+    let (current, used): (i64, bool) = sqlx::query_as(read).fetch_one(&mut *tx).await?;
+    if used && next < current {
+        return Err(DataError::Other(format!(
+            "{name} numbers before {current} have already been given out; choose {current} or higher"
+        )));
+    }
+    sqlx::query(write).bind(next).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -653,16 +721,51 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn numbering_can_carry_on_from_another_system(pool: Db) -> Result<(), DataError> {
+        set_next_number(&pool, NumberedDocument::Invoice, 1044).await?;
+        set_next_number(&pool, NumberedDocument::Quote, 300).await?;
+        // Nothing has used a number yet, so a typo can still be corrected downwards.
+        set_next_number(&pool, NumberedDocument::Invoice, 1043).await?;
+        let s = get(&pool).await?;
+        assert_eq!((s.invoice_next_seq, s.quote_next_seq), (1043, 300));
+
+        sqlx::query("INSERT INTO customer (id, name) VALUES (1, 'C')")
+            .execute(&pool)
+            .await?;
+        sqlx::query("INSERT INTO invoice (customer_id, number) VALUES (1, 'INV-1042')")
+            .execute(&pool)
+            .await?;
+        assert!(set_next_number(&pool, NumberedDocument::Invoice, 7)
+            .await
+            .is_err());
+        set_next_number(&pool, NumberedDocument::Invoice, 2000).await?;
+        assert_eq!(get(&pool).await?.invoice_next_seq, 2000);
+        for bad in [0, -1, 1_000_000_000] {
+            assert!(set_next_number(&pool, NumberedDocument::Quote, bad)
+                .await
+                .is_err());
+        }
+        Ok(())
+    }
+
+    #[sqlx::test]
     async fn validates_settings(pool: Db) -> Result<(), DataError> {
         let mut settings = get(&pool).await?;
         settings.currency = "dollars".into();
         assert!(update(&pool, &settings).await.is_err());
         settings.currency = "aud".into();
+        settings.paper_size = "a3".into();
+        assert!(update(&pool, &settings).await.is_err());
+        settings.paper_size = "letter".into();
+        settings.payment_details = "  BSB 000-000\nAcct 1234  ".into();
         settings.number_pad = 0;
         assert!(update(&pool, &settings).await.is_err());
         settings.number_pad = 4;
         update(&pool, &settings).await?;
-        assert_eq!(get(&pool).await?.currency, "AUD");
+        let saved = get(&pool).await?;
+        assert_eq!(saved.currency, "AUD");
+        assert_eq!(saved.paper_size, "letter");
+        assert_eq!(saved.payment_details, "BSB 000-000\nAcct 1234");
         Ok(())
     }
 

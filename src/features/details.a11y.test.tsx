@@ -34,6 +34,8 @@ const settings: Settings = {
   number_pad: 4,
   default_tax_rate_id: 1,
   default_due_days: 14,
+  payment_details: "",
+  paper_size: "auto",
   currency_locked: true,
 };
 
